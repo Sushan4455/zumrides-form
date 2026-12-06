@@ -1,7 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Check, AlertCircle } from 'lucide-react';
+import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { getCurrentShiftWindow, getLocalDateKey, getStoredAssignments, saveStoredAssignments } from '../utils';
+import {
+  getCurrentShiftWindow,
+  getLocalDateKey,
+  getStoredAssignments,
+  saveStoredAssignments,
+  KEY_TAKEN_PREFIX,
+  buildKeyTakenType,
+  parseKeyTakenRow,
+  isDueForKeyCheck,
+  formatDateKeyLabel,
+  getLocalKeyReminders,
+  saveLocalKeyReminders,
+  addLocalKeyReminder,
+  removeLocalKeyReminderByKey,
+  removeLocalKeyRemindersByCycle
+} from '../utils';
 
 const PARTS_LIST = [
   { name: 'Basket', color: '#f59e0b' },
@@ -75,6 +90,10 @@ export default function TaskForm({ taskType, staffName, onBack }) {
   const [cycleIssues, setCycleIssues] = useState({});
   const [knownIssueAlert, setKnownIssueAlert] = useState('');
 
+  // For Home Cycle - tomorrow's Check Key Place notifications (items taken on a previous date)
+  const [pendingKeyReminders, setPendingKeyReminders] = useState([]);
+  const [resolvingKeyId, setResolvingKeyId] = useState(null);
+
   useEffect(() => {
     const saved = localStorage.getItem(`zum_draft_${taskType}`);
     if (saved) {
@@ -87,7 +106,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
     if (taskType === 'battery_swap' || taskType === 'home_battery_swap') {
       setCycles([{ id: Date.now(), cycleId: '', inBatteryId: '', outBatteryId: '', inPercentage: '', inTime: null, inTimestamp: null, outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
     } else if (taskType === 'home_cycle') {
-      setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+      setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
     } else if (taskType === 'battery_test') {
       setCycles([{ id: Date.now(), batteryId: '', actualBatteryPercentage: '', actualVoltage: '', status: 'rest office', startTime: '', endTime: '', beforeBatteryPercentage: '', beforeVoltage: '', odometer: '', notes: '' }]);
     } else {
@@ -121,9 +140,13 @@ export default function TaskForm({ taskType, staffName, onBack }) {
 
             if (!assignErr && assignData) {
               supabaseLoaded = true;
+              const seenStaff = new Set();
               assignData.forEach(row => {
-                if (row.staff_name && row.cycles && !todayAssignments[row.staff_name]) {
-                  todayAssignments[row.staff_name] = row.cycles;
+                const sName = row.staff_name ? row.staff_name.trim() : '';
+                if (!sName || seenStaff.has(sName)) return;
+                seenStaff.add(sName);
+                if (row.cycles && String(row.cycles).trim()) {
+                  todayAssignments[sName] = String(row.cycles).trim();
                 }
               });
             }
@@ -200,6 +223,40 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           console.error("Error fetching assignments:", error);
         }
         setIsSyncing(false);
+      }
+
+      // Fetch pending "Check Key Place" reminders from previous dates when opening Home Cycle form
+      if (taskType === 'home_cycle') {
+        const todayKey = getLocalDateKey();
+        const sortReminders = (list) => {
+          const me = (staffName || '').trim().toLowerCase();
+          return [...list].sort((a, b) => {
+            const aMine = me && a.staffName.toLowerCase() === me ? 0 : 1;
+            const bMine = me && b.staffName.toLowerCase() === me ? 0 : 1;
+            if (aMine !== bMine) return aMine - bMine;
+            return a.dateKey < b.dateKey ? 1 : -1;
+          });
+        };
+
+        try {
+          const { data: keyRows, error: keyErr } = await supabase
+            .from('schedule_overrides')
+            .select('*')
+            .like('type', `${KEY_TAKEN_PREFIX}%`);
+
+          if (!keyErr && keyRows) {
+            const allParsed = keyRows.map(parseKeyTakenRow).filter(Boolean);
+            saveLocalKeyReminders(allParsed);
+            const due = allParsed.filter(item => isDueForKeyCheck(item.dateKey, todayKey));
+            setPendingKeyReminders(sortReminders(due));
+          } else {
+            const localDue = getLocalKeyReminders().filter(item => isDueForKeyCheck(item.dateKey, todayKey));
+            setPendingKeyReminders(sortReminders(localDue));
+          }
+        } catch (err) {
+          const localDue = getLocalKeyReminders().filter(item => isDueForKeyCheck(item.dateKey, todayKey));
+          setPendingKeyReminders(sortReminders(localDue));
+        }
       }
 
       // Always fetch known problem cycles from Fleet Issue and Repair sheet for maintenance auto-fill
@@ -369,6 +426,32 @@ export default function TaskForm({ taskType, staffName, onBack }) {
 
   const [saveMsg, setSaveMsg] = useState('');
   const [saveError, setSaveError] = useState('');
+
+  const handleMarkKeyPlacedFromBanner = async (reminder) => {
+    const uniqueKey = `${reminder.dateKey}::${reminder.rawType}`;
+    setResolvingKeyId(uniqueKey);
+    try {
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', reminder.dateKey)
+        .eq('type', reminder.rawType);
+    } catch (e) {
+      console.error('Error clearing key reminder:', e);
+    }
+    removeLocalKeyReminderByKey(reminder.dateKey, reminder.rawType);
+    setPendingKeyReminders(prev => prev.filter(r => !(r.dateKey === reminder.dateKey && r.rawType === reminder.rawType)));
+    setSaveMsg(`✅ Key for Cycle #${reminder.cycleId} marked as placed / returned!`);
+    setTimeout(() => setSaveMsg(''), 3000);
+    setResolvingKeyId(null);
+  };
+
+  const handleFillKeyReturnFromBanner = (reminder) => {
+    setCycles(prev => prev.map((c, idx) => idx === 0
+      ? { ...c, homeCycleId: reminder.cycleId, keyStatus: 'key_placed' }
+      : c
+    ));
+  };
 
   const handleRecordOutAndSave = async (cycleId) => {
     const outTimeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
@@ -576,10 +659,14 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           });
         }
       } else if (taskType === 'home_cycle') {
-        homeCyclesToInsert.push({
-          manual_name: staffName,
-          home_cycle_id: c.homeCycleId || ''
-        });
+        const cleanHomeCycleId = (c.homeCycleId || '').trim();
+        if (cleanHomeCycleId) {
+          homeCyclesToInsert.push({
+            manual_name: staffName || 'Staff',
+            home_cycle_id: cleanHomeCycleId,
+            key_status: c.keyStatus || null
+          });
+        }
       } else if (taskType === 'maintenance') {
         if (c.cycleId && c.fixDescription) {
           maintToInsert.push({
@@ -662,7 +749,59 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           }
           if (homeCyclesToInsert.length > 0) {
             const { error } = await supabase.from('home_cycles').insert(homeCyclesToInsert);
-            if (error) console.error('Supabase home_cycles err:', error);
+            if (error) {
+              // Graceful fallback if optional key_status column hasn't been added to home_cycles yet
+              const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id }) => ({
+                manual_name,
+                home_cycle_id
+              }));
+              const { error: fallbackErr } = await supabase.from('home_cycles').insert(fallbackRows);
+              if (fallbackErr) console.error('Supabase home_cycles err:', fallbackErr);
+            }
+
+            // Sync tomorrow's Check Key Place reminders via schedule_overrides
+            const todayKey = getLocalDateKey();
+            for (const item of homeCyclesToInsert) {
+              const cId = (item.home_cycle_id || '').trim();
+              const sName = (item.manual_name || 'Staff').trim();
+              if (!cId) continue;
+
+              if (item.key_status === 'key_taken') {
+                const rawType = buildKeyTakenType(cId, sName);
+                addLocalKeyReminder({ dateKey: todayKey, cycleId: cId, staffName: sName, rawType });
+                try {
+                  await supabase
+                    .from('schedule_overrides')
+                    .upsert([{ date_key: todayKey, type: rawType }], { onConflict: 'date_key,type' });
+                } catch (kErr) {
+                  console.error('Supabase key_taken reminder err:', kErr);
+                }
+              } else if (item.key_status === 'key_placed') {
+                removeLocalKeyRemindersByCycle(cId);
+                try {
+                  const { data: existingKeys } = await supabase
+                    .from('schedule_overrides')
+                    .select('date_key, type')
+                    .like('type', `${KEY_TAKEN_PREFIX}%`);
+                  if (existingKeys && existingKeys.length > 0) {
+                    const targetLower = cId.toLowerCase();
+                    const matches = existingKeys.filter(row => {
+                      const parsed = parseKeyTakenRow(row);
+                      return parsed && parsed.cycleId.toLowerCase() === targetLower;
+                    });
+                    for (const m of matches) {
+                      await supabase
+                        .from('schedule_overrides')
+                        .delete()
+                        .eq('date_key', m.date_key)
+                        .eq('type', m.type);
+                    }
+                  }
+                } catch (kErr) {
+                  console.error('Supabase key_placed clear err:', kErr);
+                }
+              }
+            }
           }
           if (batteryTestsToInsert.length > 0) {
             const { error } = await supabase.from('battery_tests').insert(batteryTestsToInsert);
@@ -710,9 +849,27 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       saveToSupabase(); // Do not await, let it run in background
 
       // Step 2: Show success immediately — don't wait for Sheets
-      setSaveMsg('✅ Saved successfully!');
-      setCycles([{ id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
-      setTimeout(() => onBack(), 1200);
+      if (taskType === 'home_cycle') {
+        const hasKeyTaken = homeCyclesToInsert.some(h => h.key_status === 'key_taken');
+        const hasKeyPlaced = homeCyclesToInsert.some(h => h.key_status === 'key_placed');
+        if (hasKeyTaken) {
+          setSaveMsg('✅ Saved! Reminder set for tomorrow to check the key place.');
+        } else if (hasKeyPlaced) {
+          setSaveMsg('✅ Saved! Key marked as placed / returned.');
+          homeCyclesToInsert.forEach(h => {
+            const target = (h.home_cycle_id || '').trim().toLowerCase();
+            setPendingKeyReminders(prev => prev.filter(r => r.cycleId.toLowerCase() !== target));
+          });
+        } else {
+          setSaveMsg('✅ Saved successfully!');
+        }
+        localStorage.removeItem('zum_draft_home_cycle');
+        setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+      } else {
+        setSaveMsg('✅ Saved successfully!');
+        setCycles([{ id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+      }
+      setTimeout(() => onBack(), 1400);
 
       // Step 3: Send to Google Sheets silently in background (fire and forget)
       const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwkczy9TswS6OOXiPZr2K13_uPGCU8OTz32oWC5knGHsb2tEykcGYjCYAmENbxQqtu0/exec';
@@ -1021,9 +1178,111 @@ export default function TaskForm({ taskType, staffName, onBack }) {
               </>
             ) : taskType === 'home_cycle' ? (
               <>
-                <div className="mb-4">
+                {index === 0 && pendingKeyReminders.length > 0 && (
+                  <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-200 p-4">
+                    <div className="flex items-start gap-2.5 mb-3">
+                      <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                        <BellRing size={16} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-amber-950">Check Key Place</h3>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-200/80 text-amber-950">
+                            {pendingKeyReminders.length} pending
+                          </span>
+                        </div>
+                        <p className="text-xs text-amber-800 mt-0.5">
+                          Key was taken with a home cycle on a previous day. Please check the key place and mark it returned.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-2">
+                      {pendingKeyReminders.map((rem) => {
+                        const remKey = `${rem.dateKey}::${rem.rawType}`;
+                        const isMine = (staffName || '').trim().toLowerCase() === rem.staffName.toLowerCase();
+                        return (
+                          <div key={remKey} className="bg-white rounded-xl p-3 border border-amber-200/80 flex flex-col gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-sm font-semibold text-gray-900">Cycle #{rem.cycleId}</span>
+                                  {isMine && (
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900">
+                                      Your key
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-gray-500 mt-0.5">
+                                  Taken by <span className="font-medium text-gray-800">{rem.staffName}</span> • {formatDateKeyLabel(rem.dateKey)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleFillKeyReturnFromBanner(rem)}
+                                className="flex-1 py-2 px-3 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-900 text-xs font-semibold transition active:scale-[0.98]"
+                              >
+                                Fill in Form
+                              </button>
+                              <button
+                                type="button"
+                                disabled={resolvingKeyId === remKey}
+                                onClick={() => handleMarkKeyPlacedFromBanner(rem)}
+                                className="flex-1 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition active:scale-[0.98] disabled:opacity-50 flex items-center justify-center gap-1.5"
+                              >
+                                <CheckCircle2 size={14} />
+                                {resolvingKeyId === remKey ? 'Saving...' : 'Key Placed'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mb-5">
                   <label className="block text-sm text-gray-500 mb-1">Home Cycle ID</label>
                   <input required type="text" className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. 249" value={cycle.homeCycleId || ''} onChange={e => updateCycle(cycle.id, 'homeCycleId', e.target.value)} />
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-600 mb-2">Key Place / Key Status</label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => updateCycle(cycle.id, 'keyStatus', cycle.keyStatus === 'key_taken' ? '' : 'key_taken')}
+                      className={`min-h-[56px] px-3 py-3 rounded-xl text-sm font-semibold transition active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 ${
+                        cycle.keyStatus === 'key_taken'
+                          ? 'bg-amber-500 text-white ring-2 ring-amber-500/30'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      <KeyRound size={18} />
+                      <span>Key Taken</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateCycle(cycle.id, 'keyStatus', cycle.keyStatus === 'key_placed' ? '' : 'key_placed')}
+                      className={`min-h-[56px] px-3 py-3 rounded-xl text-sm font-semibold transition active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 ${
+                        cycle.keyStatus === 'key_placed'
+                          ? 'bg-emerald-600 text-white ring-2 ring-emerald-600/30'
+                          : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                      }`}
+                    >
+                      <CheckCircle2 size={18} />
+                      <span>Key Placed / Returned</span>
+                    </button>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">
+                    {cycle.keyStatus === 'key_taken'
+                      ? '🔔 A notification will appear tomorrow to check the key place.'
+                      : cycle.keyStatus === 'key_placed'
+                      ? '✓ Key will be marked as placed / returned and clear any pending reminder.'
+                      : 'Tap "Key Taken" if taking the cycle with a key, or "Key Placed / Returned" when placing it back.'}
+                  </p>
                 </div>
               </>
             ) : taskType === 'battery_test' ? (
@@ -1197,6 +1456,8 @@ export default function TaskForm({ taskType, staffName, onBack }) {
             toggleAllRoutine(false);
           } else if (taskType === 'battery_swap' || taskType === 'home_battery_swap') {
             setCycles([{ id: Date.now(), cycleId: '', batteryId: '', inVoltage: '', inPercentage: '', inTime: null, inTimestamp: null, outVoltage: '', outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+          } else if (taskType === 'home_cycle') {
+            setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
           } else {
             setCycles([{ id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
           }

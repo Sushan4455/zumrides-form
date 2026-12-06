@@ -106,3 +106,101 @@ export function saveStoredAssignments(map, dateKey = getLocalDateKey()) {
     localStorage.setItem('zum_assignments_latest', JSON.stringify({ date: dateKey, map }));
   } catch (e) {}
 }
+
+export function parseLocalDateKey(dateKey) {
+  if (!dateKey || typeof dateKey !== 'string') return new Date();
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
+
+export function formatDateKeyLabel(dateKey, todayKey = getLocalDateKey()) {
+  if (!dateKey) return '';
+  if (dateKey === todayKey) return 'Today';
+  const todayDate = parseLocalDateKey(todayKey);
+  const yesterday = new Date(todayDate);
+  yesterday.setDate(todayDate.getDate() - 1);
+  if (dateKey === getLocalDateKey(yesterday)) return 'Yesterday';
+  return parseLocalDateKey(dateKey).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: dateKey.slice(0, 4) !== todayKey.slice(0, 4) ? 'numeric' : undefined
+  });
+}
+
+// ==========================================
+// Home Cycle Key Taken / Key Place Reminders
+// ==========================================
+export const KEY_TAKEN_PREFIX = 'key_taken:';
+const LOCAL_KEY_REMINDERS_STORAGE_KEY = 'zum_key_taken_reminders';
+
+export function buildKeyTakenType(cycleId, staffName) {
+  const cleanCycle = encodeURIComponent(String(cycleId || '').trim());
+  const cleanStaff = encodeURIComponent(String(staffName || 'Staff').trim());
+  return `${KEY_TAKEN_PREFIX}${cleanCycle}:${cleanStaff}`;
+}
+
+export function parseKeyTakenRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(KEY_TAKEN_PREFIX)) {
+    return null;
+  }
+  const rest = row.type.slice(KEY_TAKEN_PREFIX.length);
+  const sepIdx = rest.indexOf(':');
+  const rawCycle = sepIdx >= 0 ? rest.slice(0, sepIdx) : rest;
+  const rawStaff = sepIdx >= 0 ? rest.slice(sepIdx + 1) : 'Staff';
+  let cycleId = rawCycle;
+  let staffName = rawStaff;
+  try { cycleId = decodeURIComponent(rawCycle); } catch (e) {}
+  try { staffName = decodeURIComponent(rawStaff); } catch (e) {}
+  return {
+    dateKey: row.date_key,
+    cycleId: cycleId.trim(),
+    staffName: (staffName || 'Staff').trim(),
+    rawType: row.type,
+    createdAt: row.created_at || null
+  };
+}
+
+export function isDueForKeyCheck(dateKey, todayKey = getLocalDateKey()) {
+  return Boolean(dateKey && todayKey && dateKey < todayKey);
+}
+
+export function getLocalKeyReminders() {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY_REMINDERS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+export function saveLocalKeyReminders(list) {
+  try {
+    localStorage.setItem(LOCAL_KEY_REMINDERS_STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []));
+  } catch (e) {}
+}
+
+export function addLocalKeyReminder(item) {
+  const existing = getLocalKeyReminders();
+  const filtered = existing.filter(
+    r => !(r.dateKey === item.dateKey && r.rawType === item.rawType)
+  );
+  saveLocalKeyReminders([...filtered, item]);
+}
+
+export function removeLocalKeyReminderByKey(dateKey, rawType) {
+  const existing = getLocalKeyReminders();
+  saveLocalKeyReminders(
+    existing.filter(r => !(r.dateKey === dateKey && r.rawType === rawType))
+  );
+}
+
+export function removeLocalKeyRemindersByCycle(cycleId) {
+  const target = String(cycleId || '').trim().toLowerCase();
+  if (!target) return;
+  const existing = getLocalKeyReminders();
+  saveLocalKeyReminders(
+    existing.filter(r => String(r.cycleId || '').trim().toLowerCase() !== target)
+  );
+}

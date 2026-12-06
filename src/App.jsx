@@ -1,10 +1,19 @@
-import React, { useState, useEffect } from "react";
-import { ClipboardList, MessageSquare, WifiOff } from "lucide-react";
+import React, { useState, useEffect, useMemo } from "react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
+import {
+  getLocalDateKey,
+  parseKeyTakenRow,
+  isDueForKeyCheck,
+  formatDateKeyLabel,
+  getLocalKeyReminders,
+  saveLocalKeyReminders,
+  removeLocalKeyReminderByKey
+} from "./utils";
 
 function App() {
   const [selectedTask, setSelectedTask] = useState(() => localStorage.getItem('zum_selectedTask') || null);
@@ -12,6 +21,9 @@ function App() {
   const [nameError, setNameError] = useState(false);
   const [postponements, setPostponements] = useState({ station: [], overall: [], manualStation: {}, manualOverall: {} });
   const [hiddenForms, setHiddenForms] = useState({});
+  const [pendingKeyReminders, setPendingKeyReminders] = useState([]);
+  const [resolvingKeyId, setResolvingKeyId] = useState(null);
+  const [keyNoticeMsg, setKeyNoticeMsg] = useState('');
 
   useEffect(() => {
     if (selectedTask) localStorage.setItem('zum_selectedTask', selectedTask);
@@ -24,8 +36,9 @@ function App() {
 
   useEffect(() => {
     // Only fetch for non-admin to avoid double fetching since AdminDashboard handles itself
-    if (window.location.pathname !== '/admin') {
-      const fetchPostponements = async () => {
+    if (window.location.pathname !== '/admin' && !selectedTask) {
+      const fetchPostponementsAndKeys = async () => {
+        const todayKey = getLocalDateKey();
         try {
           const { data, error } = await supabase.from('schedule_overrides').select('*');
           if (error && error.code !== '42P01') throw error;
@@ -47,15 +60,50 @@ function App() {
             });
             setHiddenForms(hiddenMap);
             setPostponements({ station: st, overall: ov, manualStation: manualSt, manualOverall: manualOv });
+
+            const allKeyReminders = data.map(parseKeyTakenRow).filter(Boolean);
+            saveLocalKeyReminders(allKeyReminders);
+            setPendingKeyReminders(allKeyReminders.filter(item => isDueForKeyCheck(item.dateKey, todayKey)));
           }
         } catch (e) {
           console.log('Error fetching postponements:', e);
+          const localDue = getLocalKeyReminders().filter(item => isDueForKeyCheck(item.dateKey, todayKey));
+          setPendingKeyReminders(localDue);
         }
       };
 
-      fetchPostponements();
+      fetchPostponementsAndKeys();
     }
-  }, []);
+  }, [selectedTask]);
+
+  const sortedPendingKeyReminders = useMemo(() => {
+    const me = (staffName || '').trim().toLowerCase();
+    return [...pendingKeyReminders].sort((a, b) => {
+      const aMine = me && a.staffName.toLowerCase() === me ? 0 : 1;
+      const bMine = me && b.staffName.toLowerCase() === me ? 0 : 1;
+      if (aMine !== bMine) return aMine - bMine;
+      return a.dateKey < b.dateKey ? 1 : -1;
+    });
+  }, [pendingKeyReminders, staffName]);
+
+  const handleMarkKeyPlaced = async (reminder) => {
+    const uniqueKey = `${reminder.dateKey}::${reminder.rawType}`;
+    setResolvingKeyId(uniqueKey);
+    try {
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', reminder.dateKey)
+        .eq('type', reminder.rawType);
+    } catch (e) {
+      console.error('Error clearing key reminder:', e);
+    }
+    removeLocalKeyReminderByKey(reminder.dateKey, reminder.rawType);
+    setPendingKeyReminders(prev => prev.filter(r => !(r.dateKey === reminder.dateKey && r.rawType === reminder.rawType)));
+    setKeyNoticeMsg(`Key for Cycle #${reminder.cycleId} marked as placed / returned.`);
+    setTimeout(() => setKeyNoticeMsg(''), 3000);
+    setResolvingKeyId(null);
+  };
 
   if (window.location.pathname === '/admin') {
       return <AdminDashboard />;
@@ -121,6 +169,68 @@ function App() {
             {nameError && <p className="text-red-500 text-sm mt-2 font-medium">Please select or type your name first!</p>}
           </div>
 
+          {sortedPendingKeyReminders.length > 0 && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4">
+              <div className="flex items-start gap-2.5 mb-3">
+                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                  <BellRing size={16} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-amber-950">Check Key Place</h2>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-200/80 text-amber-950">
+                      {sortedPendingKeyReminders.length} pending
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-800 mt-0.5">
+                    Cycle key was taken on a previous day. Please check the key place and confirm once placed.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {sortedPendingKeyReminders.map((rem) => {
+                  const remKey = `${rem.dateKey}::${rem.rawType}`;
+                  const isMine = (staffName || '').trim().toLowerCase() === rem.staffName.toLowerCase();
+                  return (
+                    <div key={remKey} className="bg-white rounded-xl p-3 border border-amber-200/80 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <KeyRound size={13} className="text-amber-600 shrink-0" />
+                          <span className="text-sm font-semibold text-gray-900">Cycle #{rem.cycleId}</span>
+                          {isMine && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900">
+                              Your key
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-gray-500 mt-0.5 truncate">
+                          {rem.staffName} • {formatDateKeyLabel(rem.dateKey)}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={resolvingKeyId === remKey}
+                        onClick={() => handleMarkKeyPlaced(rem)}
+                        className="shrink-0 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition active:scale-95 disabled:opacity-50 flex items-center gap-1"
+                      >
+                        <CheckCircle2 size={14} />
+                        {resolvingKeyId === remKey ? 'Saving...' : 'Key Placed'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {keyNoticeMsg && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-medium text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 size={15} className="shrink-0 text-emerald-600" />
+              <span>{keyNoticeMsg}</span>
+            </div>
+          )}
+
           <div className="space-y-5 sm:space-y-6">
             
             {/* Section 1: Tasks */}
@@ -131,6 +241,7 @@ function App() {
                   {inspectionForms.map((form, index) => {
                     const Icon = form.icon;
                     const isLastOdd = (inspectionForms.length % 2 !== 0) && (index === inspectionForms.length - 1);
+                    const hasKeyBadge = form.key === 'home_cycle' && sortedPendingKeyReminders.length > 0;
                     return (
                       <button
                         key={form.key}
@@ -138,8 +249,13 @@ function App() {
                           if (!staffName) return setNameError(true);
                           setSelectedTask(form.task);
                         }}
-                        className={`min-h-20 sm:min-h-28 rounded-2xl bg-gray-100 p-3 sm:p-5 text-gray-900 border-none transition hover:bg-gray-200 active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 sm:gap-2 ${isLastOdd ? 'col-span-2' : 'col-span-1'}`}
+                        className={`relative min-h-20 sm:min-h-28 rounded-2xl bg-gray-100 p-3 sm:p-5 text-gray-900 border-none transition hover:bg-gray-200 active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 sm:gap-2 ${isLastOdd ? 'col-span-2' : 'col-span-1'}`}
                       >
+                        {hasKeyBadge && (
+                          <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500 text-white">
+                            <KeyRound size={10} /> {sortedPendingKeyReminders.length}
+                          </span>
+                        )}
                         <Icon size={22} className="shrink-0" /> <span className="text-center text-xs sm:text-sm font-medium">{form.label}</span>
                       </button>
                     );

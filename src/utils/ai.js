@@ -130,15 +130,60 @@ Raw Text:
   }
 };
 
+// Removes cycle ID lists from an individual staff summary line while keeping counts and the work done.
+// e.g. "Routine checkups on 6 cycles (225, 89, 124...)" -> "Routine checkups on 6 cycles"
+//      "Repaired cycle #249 and 101" -> "Repaired 2 cycles"
+export const stripCycleIdsFromSummary = (line) => {
+  if (!line) return line;
+  let out = String(line);
+  const idToken = '#?[A-Za-z]{0,4}-?\\d+[A-Za-z]?';
+  const idList = `${idToken}(?:\\s*(?:,|;|/|&|and)\\s*${idToken})*(?:\\s*,?\\s*(?:\\.\\.\\.|…|etc\\.?))?`;
+
+  // 1. Parenthesised ID lists: "(225, 89, 124...)" / "(Cycle 225, 89)" / "(IDs: 12, 14)"
+  out = out.replace(new RegExp(`\\s*\\(\\s*(?:cycles?|ids?|cycle\\s*ids?)?\\s*:?\\s*${idList}\\s*\\)`, 'gi'), '');
+
+  // 2. "cycle(s) #249, 101 and 55" -> "3 cycles"
+  out = out.replace(new RegExp(`\\bcycles?\\s*(?:ids?\\s*)?(?:no\\.?\\s*)?:?\\s*(${idList})`, 'gi'), (match, ids) => {
+    const count = (ids.match(/\d+/g) || []).length || 1;
+    return `${count} cycle${count > 1 ? 's' : ''}`;
+  });
+
+  // 3. Leftover hash IDs: "#249"
+  out = out.replace(/\s*#\d+[A-Za-z]?\b/g, '');
+
+  // 4. Tidy whitespace / punctuation
+  out = out
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s+([,;.])/g, '$1')
+    .replace(/([,;])\1+/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return out;
+};
+
+const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 export const analyzeReportAndGenerateSummariesWithAI = async (reportSnapshot, customApiKey = '') => {
   const API_KEY = getStoredGeminiApiKey(customApiKey);
 
   const prompt = `
 You are an executive operations analyst for Zum Operations.
-Analyze the entire daily shift report data below (including all sections, paragraphs, tables, and live staff work) and generate three professional sections:
-1. "opening": The Opening / Executive Operations Summary (Section 1). Summarize all operational activities, total checkups, issues identified in tables, and repairs recorded across the report in 2 clear, formal paragraphs.
-2. "individual": The Individual Staff Work Summary (Section 6). You MUST list EVERY staff member who submitted work across all operational categories (e.g., Routine Cycle Checkups, Pre-Task Checks, Overall Inspections, Station Visits, Mechanical Repairs, Battery Swaps). Check the Routine Checkup table (where staff names appear in Column 0), issue tables, and paragraph lines. Format as an array of strings with ONE entry per staff member (e.g., "Kabir: Completed routine checkups on 6 cycles (225, 89, 124...) and conducted overall checkup on 23 cycles."). Every staff member documented in the report MUST be included in this array.
-3. "closing": The Operational Closing Summary. Synthesize the overall shift status, total activities and issues found across the report, follow-up action items for maintenance/operations before cycles return to service, and a formal closing statement in 2 paragraphs.
+Analyze the entire daily shift report data below and generate three professional sections.
+
+The snapshot contains:
+- "sections": every report section with its tables and free text ("text" / "paragraphs"). Text inside sections may have been WRITTEN MANUALLY BY THE ADMIN (e.g. station visit notes, extra work, remarks, other tasks).
+- "adminNotes": notes the admin typed for specific sections (Station Visit, Extra Work & Remarks, Mechanical, custom sections, etc.). Treat these as real work records.
+- "staffWorkLive": automatically counted work per staff member from submitted forms.
+- "knownStaff": the list of staff names for this shift.
+
+Generate:
+1. "opening": The Opening / Executive Operations Summary. Summarize all operational activities, total checkups, issues, repairs, AND any admin-written activities (station visits, other tasks, remarks) in 2 clear, formal paragraphs.
+2. "individual": The Individual Staff Work Summary as an array of strings, ONE entry per staff member, formatted "Name: what they did."
+   - Include EVERY staff member who did any work — from tables, staffWorkLive, AND from admin-written text/adminNotes. If the admin wrote something like "Laxman went to the station" or "Anish handled battery delivery", that task MUST appear under that person (e.g. "Laxman: Completed the station visit; ...").
+   - Merge all of a person's activities into their single line (routine checkups, pre-task, overall checkup, station visit, maintenance/repairs, battery swaps, home cycle, battery tests, and any other task written by the admin).
+   - DO NOT list cycle IDs or battery IDs. No parentheses with ID numbers, no "#225", no "cycles 101, 55". Use counts only (e.g. "Completed routine checkups on 6 cycles and an overall checkup on 23 cycles.").
+   - Keep each line short and focused purely on what that person did.
+3. "closing": The Operational Closing Summary. Synthesize overall shift status, total activities and issues, follow-up action items, and a formal closing statement in 2 paragraphs.
 
 Report Content Snapshot:
 ${JSON.stringify(reportSnapshot, null, 2)}
@@ -146,17 +191,27 @@ ${JSON.stringify(reportSnapshot, null, 2)}
 CRITICAL RULES:
 1. Respond ONLY with a valid JSON object with keys: "opening" (string), "individual" (array of strings), and "closing" (string).
 2. Do NOT wrap in markdown code fences (\`\`\`json). Output raw JSON only.
-3. Base all numbers, cycle IDs, staff names, and issue descriptions strictly on what is present in the Report Content Snapshot.
-4. Ensure NO staff member who submitted work is omitted from "individual".
+3. Base all numbers, staff names, and activities strictly on the snapshot. Do not invent work.
+4. Ensure NO staff member who did work (including work only mentioned in admin-written text) is omitted from "individual".
+5. "individual" lines must NOT contain any cycle IDs.
 `;
 
   try {
     let text = await generateWithFallback(API_KEY, prompt);
+    text = text.trim();
     if (text.startsWith('```json')) text = text.substring(7);
     else if (text.startsWith('```')) text = text.substring(3);
     if (text.endsWith('```')) text = text.substring(0, text.length - 3);
     const parsed = JSON.parse(text.trim());
     if (parsed && (parsed.opening || parsed.individual || parsed.closing)) {
+      if (Array.isArray(parsed.individual)) {
+        parsed.individual = parsed.individual.map(stripCycleIdsFromSummary).filter(Boolean);
+      } else if (typeof parsed.individual === 'string') {
+        parsed.individual = parsed.individual
+          .split(/\n+/)
+          .map(l => stripCycleIdsFromSummary(l.replace(/^[-*•]\s*/, '')))
+          .filter(Boolean);
+      }
       return parsed;
     }
   } catch (error) {
@@ -164,134 +219,123 @@ CRITICAL RULES:
   }
 
   // Deterministic intelligent analyzer fallback using the live report snapshot
-  const staffMap = new Map();
+  const staffMap = new Map(); // name -> ordered list of activity phrases
+  const addActivity = (name, phrase) => {
+    const n = String(name || '').trim();
+    const p = stripCycleIdsFromSummary(String(phrase || '').trim().replace(/[.\s]+$/, ''));
+    if (!n || !p || /^(—|grand\s*total|staff|not\s+assigned|none)$/i.test(n)) return;
+    // Normalise to an existing name casing if present
+    const existingKey = Array.from(staffMap.keys()).find(k => k.toLowerCase() === n.toLowerCase());
+    const key = existingKey || n;
+    if (!staffMap.has(key)) staffMap.set(key, []);
+    const list = staffMap.get(key);
+    if (!list.some(x => x.toLowerCase() === p.toLowerCase())) list.push(p);
+  };
+
   let totalTableEntries = 0;
   let totalIssuesOrRepairs = 0;
   const activeSections = [];
 
-  // Seed with live staff work details if available
-  if (reportSnapshot.staffWorkLive && Array.isArray(reportSnapshot.staffWorkLive)) {
-    reportSnapshot.staffWorkLive.forEach(line => {
-      const idxColon = line.indexOf(':');
-      if (idxColon !== -1) {
-        const sName = line.slice(0, idxColon).trim();
-        const sDetail = line.slice(idxColon + 1).trim();
-        if (sName) {
-          if (!staffMap.has(sName)) staffMap.set(sName, []);
-          staffMap.get(sName).push(sDetail);
-        }
-      }
-    });
-  }
+  // 1. Counted work from submitted forms (already counts only)
+  const staffWithLiveWork = new Set();
+  (reportSnapshot.staffWorkLive || []).forEach(line => {
+    const idxColon = line.indexOf(':');
+    if (idxColon === -1) return;
+    const sName = line.slice(0, idxColon).trim();
+    line.slice(idxColon + 1).split(';').forEach(part => addActivity(sName, part));
+    if (sName) staffWithLiveWork.add(sName.toLowerCase());
+  });
 
+  // 2. Tables: count rows per staff per section (no IDs) for staff not already covered above
+  const tableCounts = new Map(); // name -> Map(section -> count)
   (reportSnapshot.sections || []).forEach(sec => {
-    const titleLower = (sec.title || '').toLowerCase();
-    if (titleLower.includes('executive') || titleLower.includes('closing') || titleLower.includes('individual')) {
-      return;
-    }
+    if (sec.isGeneratedSummary) return;
+    const secClean = String(sec.title || '').replace(/^\d+[.)]\s*/, '');
+    const tables = sec.tables || [];
+    if (tables.length > 0 || (sec.text || '').trim()) activeSections.push(secClean);
 
-    const tables = sec.tables || (sec.rows ? [{ rows: sec.rows }] : []);
     tables.forEach(tbl => {
       const headers = (tbl.headers || []).map(h => (h || '').toLowerCase());
-      const staffColIdx = headers.findIndex(h => h.includes('staff'));
-      const cycleColIdx = headers.findIndex(h => h.includes('cycle'));
-      const totalColIdx = headers.findIndex(h => h.includes('total'));
-      const issueColIdx = headers.findIndex(h => h.includes('issue') || h.includes('repair') || h.includes('condition') || h.includes('parts'));
-
+      const staffColIdx = headers.findIndex(h => h.includes('staff') || h === 'name');
+      const issueColIdx = headers.findIndex(h => h.includes('issue') || h.includes('repair') || h.includes('fix'));
       (tbl.rows || []).forEach(row => {
         totalTableEntries++;
-        let sName = '';
-        let cId = '';
-        let desc = '';
-        let count = '';
-
-        if (staffColIdx !== -1 && row[staffColIdx]) {
-          sName = row[staffColIdx];
-        }
-        if (cycleColIdx !== -1 && row[cycleColIdx]) {
-          cId = row[cycleColIdx];
-        }
-        if (totalColIdx !== -1 && row[totalColIdx]) {
-          count = row[totalColIdx];
-        }
-        if (issueColIdx !== -1 && row[issueColIdx]) {
-          desc = row[issueColIdx];
-        }
-
-        // If no explicit staff header index, intelligently check columns
-        if (!sName) {
-          if (row[0] && !/^[\d,\s-]+$/.test(row[0]) && !/grand\s*total|sn\.?|cycle/i.test(row[0])) {
-            sName = row[0];
-            cId = row[1] || '';
-            count = row[2] || '';
-          } else if (row[1] && !/^[\d,\s-]+$/.test(row[1]) && !/grand\s*total|staff/i.test(row[1])) {
-            cId = row[0] || '';
-            sName = row[1];
-            desc = row[2] || '';
-          }
-        }
-
-        if (desc && desc !== '—' && !/^no\s+/i.test(desc)) {
+        if (issueColIdx !== -1 && row[issueColIdx] && row[issueColIdx] !== '—' && !/^no\s+/i.test(row[issueColIdx])) {
           totalIssuesOrRepairs++;
         }
-
-        if (sName && sName !== '—' && !/grand\s*total|staff/i.test(sName)) {
-          if (!staffMap.has(sName)) staffMap.set(sName, []);
-          const secClean = sec.title.replace(/^\d+[\.\)]\s*/, '');
-          let entry = `${secClean}: `;
-          if (count && count !== '—') {
-            entry += `${count} cycle(s)${cId ? ` (${cId})` : ''}`;
-          } else if (cId && cId !== '—') {
-            entry += `Cycle ${cId}${desc && desc !== '—' ? ` (${desc})` : ''}`;
-          } else if (desc && desc !== '—') {
-            entry += desc;
-          } else {
-            entry += 'Completed assigned activities';
-          }
-          staffMap.get(sName).push(entry);
-        }
+        const sName = staffColIdx !== -1 ? row[staffColIdx] : '';
+        if (!sName || /^[\d,\s-]+$/.test(sName) || /grand\s*total/i.test(sName)) return;
+        if (staffWithLiveWork.has(sName.trim().toLowerCase())) return;
+        if (!tableCounts.has(sName)) tableCounts.set(sName, new Map());
+        const m = tableCounts.get(sName);
+        m.set(secClean, (m.get(secClean) || 0) + 1);
       });
     });
+  });
+  tableCounts.forEach((secMap, name) => {
+    secMap.forEach((count, secName) => {
+      addActivity(name, `${secName} — ${count} record${count > 1 ? 's' : ''}`);
+    });
+  });
 
-    // Also parse paragraphs for staff mentions (e.g. "completed by Laxman, Kabir, Anish, Dipesh." or "Staff: Kabir")
-    (sec.paragraphs || []).forEach(p => {
-      const completedByMatch = p.match(/completed by ([^.]+)\./i);
-      if (completedByMatch) {
-        const names = completedByMatch[1].split(/,| and /i).map(n => n.trim()).filter(Boolean);
-        names.forEach(name => {
-          if (!staffMap.has(name)) staffMap.set(name, []);
-          staffMap.get(name).push(`${sec.title.replace(/^\d+[\.\)]\s*/, '')}: Completed routine checks`);
-        });
-      }
-      const staffLineMatch = p.match(/Staff:\s*([^|,\n]+)/i);
-      if (staffLineMatch) {
-        const s = staffLineMatch[1].trim();
-        if (s && !staffMap.has(s)) staffMap.set(s, []);
-        staffMap.get(s).push(`${sec.title.replace(/^\d+[\.\)]\s*/, '')}: Completed assigned checkup`);
-      }
+  // 3. Admin-written text: attribute each sentence that mentions a staff member to that person
+  const knownStaff = Array.from(new Set([
+    ...(reportSnapshot.knownStaff || []),
+    ...Array.from(staffMap.keys())
+  ])).filter(Boolean);
+
+  const adminTextBlocks = [
+    ...(reportSnapshot.adminNotes || []).map(n => ({ section: n.section, text: n.text })),
+    ...(reportSnapshot.sections || [])
+      .filter(s => !s.isGeneratedSummary && (s.text || '').trim())
+      .map(s => ({ section: s.title, text: s.text }))
+  ];
+  const seenSentences = new Set();
+  adminTextBlocks.forEach(block => {
+    const secClean = String(block.section || '').replace(/^\d+[.)]\s*/, '');
+    const sentences = String(block.text || '')
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map(s => s.trim())
+      .filter(s => s.length > 3);
+    sentences.forEach(sentence => {
+      // Skip auto-generated boilerplate lines
+      if (/^(no\s+.*(recorded|submitted|scheduled)|routine condition checks were completed by|together, they submitted|the tables? below)/i.test(sentence)) return;
+      const key = sentence.toLowerCase();
+      if (seenSentences.has(key)) return;
+      knownStaff.forEach(name => {
+        const re = new RegExp(`\\b${escapeRegex(name)}\\b`, 'i');
+        if (!re.test(sentence)) return;
+        seenSentences.add(key);
+        // Remove the staff name at the start to make it read as "what they did"
+        let phrase = sentence.replace(new RegExp(`^${escapeRegex(name)}\\s*(?:[:\\-–—]|has|had|was|is)?\\s*`, 'i'), '');
+        phrase = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+        if (/station/i.test(secClean) && !/station/i.test(phrase)) phrase = `Station visit: ${phrase}`;
+        addActivity(name, phrase);
+      });
     });
   });
 
   const staffCount = staffMap.size;
   const opening =
-    totalTableEntries > 0
-      ? `This report summarizes the operational activities and inspection findings recorded for the current shift. Across the active operational categories (${activeSections.join(', ')}), the team documented ${totalTableEntries} table record(s) involving ${staffCount || 'assigned'} staff member(s), with ${totalIssuesOrRepairs} actionable issue or maintenance detail(s) logged for review.\n\nThe sections below detail the cycle-level inspections, reported mechanical or electrical conditions, staff-level contributions, and repair actions completed during the reporting window.`
+    totalTableEntries > 0 || staffCount > 0
+      ? `This report summarizes the operational activities and inspection findings recorded for the current shift. Across the active operational categories (${activeSections.join(', ') || 'routine operations'}), the team documented ${totalTableEntries} table record(s) involving ${staffCount || 'assigned'} staff member(s), with ${totalIssuesOrRepairs} actionable issue or maintenance detail(s) logged for review.\n\nThe sections below detail the inspections, reported conditions, station and other tasks recorded by operations, staff-level contributions, and repair actions completed during the reporting window.`
       : `This report summarizes the operational status recorded for the current shift. All inspection sections, checkup tables, and maintenance logs have been initialized and reviewed for the current reporting window.\n\nThe sections below provide the structured breakdown of routine checkups, pre-task cross checks, overall cycle inspections, station visits, and mechanical maintenance records.`;
 
   const individual =
-    staffMap.size > 0
+    staffCount > 0
       ? Array.from(staffMap.entries()).map(([name, items]) => {
-          // Deduplicate items
-          const uniqueItems = Array.from(new Set(items));
-          return `${name}: ${uniqueItems.join('; ')}.`;
+          const sentence = items
+            .map((it, i) => (i === 0 ? it.charAt(0).toUpperCase() + it.slice(1) : it.charAt(0).toLowerCase() + it.slice(1)))
+            .join('; ');
+          return `${name}: ${sentence}.`;
         })
       : [
-          'Operations & Maintenance Team: All shift checkup channels and inspection logs were monitored; no individual staff exceptions were flagged outside the recorded section tables.'
+          'Operations & Maintenance Team: All shift checkup channels and inspection logs were monitored; no individual staff activities were recorded.'
         ];
 
   const closing =
-    totalTableEntries > 0
-      ? `In closing, this shift accounted for ${totalTableEntries} documented operational table record(s) across ${staffCount || 'the'} team member(s), including ${totalIssuesOrRepairs} noted issue or repair item(s). Any cycles flagged with mechanical, electrical, or part deficiencies must be verified by the maintenance team prior to redeployment.\n\nThis operational report reflects the verified data and live inspection tables recorded in the Zum Operations system for the date indicated above.`
+    totalTableEntries > 0 || staffCount > 0
+      ? `In closing, this shift accounted for ${totalTableEntries} documented operational table record(s) across ${staffCount || 'the'} team member(s), including ${totalIssuesOrRepairs} noted issue or repair item(s). Any cycles flagged with mechanical, electrical, or part deficiencies must be verified by the maintenance team prior to redeployment.\n\nThis operational report reflects the verified data, admin remarks, and live inspection tables recorded in the Zum Operations system for the date indicated above.`
       : `In closing, all operational categories for this shift have been reviewed with no unresolved critical incidents remaining outside the documented sections. Any cycles scheduled for upcoming routine or overall inspections should proceed according to the daily assignment roster.\n\nThis operational report reflects the verified information entered in the Zum Operations system for the reporting period shown above.`;
 
   return { opening, individual, closing };

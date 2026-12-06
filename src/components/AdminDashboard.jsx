@@ -7,7 +7,7 @@ import {
   Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter 
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments } from '../utils';
+import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel } from '../utils';
 import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
@@ -107,9 +107,13 @@ export default function AdminDashboard() {
   const [blankPaperSavedMsg, setBlankPaperSavedMsg] = useState('');
   const [assignMsg, setAssignMsg] = useState('');
   const [assigning, setAssigning] = useState(false);
+  const [assignDateKey, setAssignDateKey] = useState(() => getLocalDateKey());
+  const [isLoadingAssignments, setIsLoadingAssignments] = useState(false);
+  const [recentAssignmentDates, setRecentAssignmentDates] = useState([]);
   const [currentAssignments, setCurrentAssignments] = useState(() => {
     return getStoredAssignments(getLocalDateKey());
   });
+  const lastTodayKeyRef = useRef(getLocalDateKey());
   const [hiddenForms, setHiddenForms] = useState({});
 
   const DEFAULT_OVERRIDES = {
@@ -332,9 +336,116 @@ export default function AdminDashboard() {
       || 'Zum Operations';
   }, [reportDateKey]);
 
-  const persistAssignments = async (updatedMap, entriesToSync = []) => {
+  const todayAssignKey = getLocalDateKey();
+  const isViewingTodayAssignments = assignDateKey === todayAssignKey;
+
+  const fetchAssignmentsForDate = async (targetDateKey = assignDateKey, showSpinner = false) => {
+    if (showSpinner) setIsLoadingAssignments(true);
+    try {
+      const targetDateObj = parseLocalDateKey(targetDateKey);
+      const { start, end } = getCurrentShiftWindow(targetDateObj);
+      const { data: assignmentsData, error: assignErr } = await supabase
+        .from('assignments')
+        .select('*')
+        .gte('created_at', start)
+        .lt('created_at', end)
+        .order('created_at', { ascending: false });
+
+      let latestAssignments = {};
+      if (!assignErr && assignmentsData) {
+        const seenStaff = new Set();
+        assignmentsData.forEach(row => {
+          const staff = row.staff_name ? row.staff_name.trim() : '';
+          if (!staff || seenStaff.has(staff)) return;
+          seenStaff.add(staff);
+          if (row.cycles && String(row.cycles).trim()) {
+            latestAssignments[staff] = String(row.cycles).trim();
+          }
+        });
+        if (targetDateKey === getLocalDateKey()) {
+          saveStoredAssignments(latestAssignments, targetDateKey);
+        }
+      } else {
+        // Fallback to localStorage strictly for this specific date only on network error
+        latestAssignments = getStoredAssignments(targetDateKey);
+      }
+
+      setCurrentAssignments(latestAssignments);
+      return latestAssignments;
+    } catch {
+      const fallback = getStoredAssignments(targetDateKey);
+      setCurrentAssignments(fallback);
+      return fallback;
+    } finally {
+      if (showSpinner) setIsLoadingAssignments(false);
+    }
+  };
+
+  const fetchRecentAssignmentDates = async () => {
+    try {
+      const { data: rows, error } = await supabase
+        .from('assignments')
+        .select('created_at, staff_name, cycles')
+        .order('created_at', { ascending: false })
+        .limit(250);
+
+      if (error || !rows) return;
+      const todayKey = getLocalDateKey();
+      const byDate = {};
+      rows.forEach(row => {
+        if (!row.created_at || !row.staff_name) return;
+        const dKey = getLocalDateKey(new Date(row.created_at));
+        if (dKey >= todayKey) return;
+        if (!byDate[dKey]) byDate[dKey] = { seen: new Set(), hasActive: false };
+        const staff = row.staff_name.trim();
+        if (byDate[dKey].seen.has(staff)) return;
+        byDate[dKey].seen.add(staff);
+        if (row.cycles && String(row.cycles).trim()) {
+          byDate[dKey].hasActive = true;
+        }
+      });
+
+      const activePastDates = Object.keys(byDate)
+        .filter(k => byDate[k].hasActive)
+        .sort((a, b) => (a < b ? 1 : -1))
+        .slice(0, 7);
+      setRecentAssignmentDates(activePastDates);
+    } catch (e) {}
+  };
+
+  const persistAssignments = async (updatedMap, entriesToSync = [], deletedStaffNames = []) => {
+    const todayKey = getLocalDateKey();
+    setAssignDateKey(todayKey);
     setCurrentAssignments(updatedMap);
-    saveStoredAssignments(updatedMap, reportDateKey);
+    saveStoredAssignments(updatedMap, todayKey);
+
+    const { start, end } = getCurrentShiftWindow(new Date());
+
+    // Delete removed staff assignments from today's Supabase shift window (with tombstone fallback if DELETE RLS is absent)
+    for (const staffToDelete of deletedStaffNames) {
+      try {
+        const { error: delErr } = await supabase
+          .from('assignments')
+          .delete()
+          .eq('staff_name', staffToDelete)
+          .gte('created_at', start)
+          .lt('created_at', end);
+
+        if (delErr) {
+          await supabase.from('assignments').insert({
+            staff_name: staffToDelete,
+            cycles: ''
+          });
+        }
+      } catch (e) {
+        try {
+          await supabase.from('assignments').insert({
+            staff_name: staffToDelete,
+            cycles: ''
+          });
+        } catch (_) {}
+      }
+    }
 
     for (const entry of entriesToSync) {
       // 1. Save to Google Sheets (Always works even if Supabase is paused)
@@ -369,7 +480,13 @@ export default function AdminDashboard() {
     setAssigning(true);
     setAssignMsg("");
 
-    const updatedMap = { ...currentAssignments };
+    // Always merge into TODAY's assignments (never merge from a previously viewed past date)
+    const todayKey = getLocalDateKey();
+    const baseTodayMap = assignDateKey === todayKey
+      ? { ...currentAssignments }
+      : { ...(await fetchAssignmentsForDate(todayKey, false)) };
+
+    const updatedMap = { ...baseTodayMap };
     const entriesToSync = [];
 
     validRows.forEach(row => {
@@ -383,7 +500,7 @@ export default function AdminDashboard() {
       entriesToSync.push({ staff, cycles: merged });
     });
 
-    await persistAssignments(updatedMap, entriesToSync);
+    await persistAssignments(updatedMap, entriesToSync, []);
     setAssignmentRows([{ id: Date.now(), staff: '', cycles: '' }]);
     setAssignMsg(`✅ Assigned cycles to ${validRows.length} staff member(s)!`);
     setTimeout(() => setAssignMsg(''), 3500);
@@ -405,16 +522,19 @@ export default function AdminDashboard() {
     }
 
     const updatedMap = { ...currentAssignments };
+    const deletedNames = [];
     if (editingAssignment.originalStaff !== newStaff) {
       delete updatedMap[editingAssignment.originalStaff];
+      deletedNames.push(editingAssignment.originalStaff);
     }
 
     if (newCycles) {
       updatedMap[newStaff] = newCycles;
-      await persistAssignments(updatedMap, [{ staff: newStaff, cycles: newCycles }]);
+      await persistAssignments(updatedMap, [{ staff: newStaff, cycles: newCycles }], deletedNames);
     } else {
       delete updatedMap[newStaff];
-      await persistAssignments(updatedMap, []);
+      deletedNames.push(newStaff);
+      await persistAssignments(updatedMap, [], deletedNames);
     }
 
     setEditingAssignment(null);
@@ -425,7 +545,40 @@ export default function AdminDashboard() {
   const handleDeleteAssignment = async (staffName) => {
     const updatedMap = { ...currentAssignments };
     delete updatedMap[staffName];
-    await persistAssignments(updatedMap, []);
+    await persistAssignments(updatedMap, [], [staffName]);
+  };
+
+  const handleClearAllAssignments = async () => {
+    if (!window.confirm("Clear all assigned cycles for today?")) return;
+    const staffToDelete = Object.keys(currentAssignments);
+    await persistAssignments({}, [], staffToDelete);
+  };
+
+  const handleCopyAssignmentsToToday = async () => {
+    const entries = Object.entries(currentAssignments);
+    if (entries.length === 0) return;
+    if (!window.confirm(`Copy ${entries.length} staff assignment(s) from ${formatDateKeyLabel(assignDateKey)} to Today?`)) return;
+
+    const todayKey = getLocalDateKey();
+    const baseTodayMap = await fetchAssignmentsForDate(todayKey, false);
+    const updatedMap = { ...baseTodayMap };
+    const entriesToSync = [];
+
+    entries.forEach(([staff, cycles]) => {
+      const incomingArr = String(cycles).split(/[,;\s]+/).map(c => c.trim()).filter(Boolean);
+      const existingArr = updatedMap[staff]
+        ? String(updatedMap[staff]).split(',').map(c => c.trim()).filter(Boolean)
+        : [];
+      const merged = [...new Set([...existingArr, ...incomingArr])].join(', ');
+      if (merged) {
+        updatedMap[staff] = merged;
+        entriesToSync.push({ staff, cycles: merged });
+      }
+    });
+
+    await persistAssignments(updatedMap, entriesToSync, []);
+    setAssignMsg(`✅ Copied ${entriesToSync.length} assignment(s) to Today!`);
+    setTimeout(() => setAssignMsg(''), 3500);
   };
 
   const handleSaveBlankPaper = (newText) => {
@@ -444,7 +597,12 @@ export default function AdminDashboard() {
     }
 
     const lines = blankPaperText.split('\n').map(l => l.trim()).filter(Boolean);
-    const updatedMap = { ...currentAssignments };
+    const todayKey = getLocalDateKey();
+    const baseTodayMap = assignDateKey === todayKey
+      ? { ...currentAssignments }
+      : { ...(await fetchAssignmentsForDate(todayKey, false)) };
+
+    const updatedMap = { ...baseTodayMap };
     const entriesToSync = [];
     let count = 0;
 
@@ -472,7 +630,7 @@ export default function AdminDashboard() {
       return;
     }
 
-    await persistAssignments(updatedMap, entriesToSync);
+    await persistAssignments(updatedMap, entriesToSync, []);
     setAssignMsg(`✅ Synced ${count} assignment line(s) from Blank Paper!`);
     setTimeout(() => setAssignMsg(''), 3500);
   };
@@ -545,36 +703,8 @@ export default function AdminDashboard() {
         battery_tests: batteryTestsData || []
       };
 
-      const { data: assignmentsData } = await supabase
-        .from('assignments')
-        .select('*')
-        .gte('created_at', start)
-        .lt('created_at', end)
-        .order('created_at', { ascending: false });
-        
-      let latestAssignments = {};
-      
-      // 1. First populate from Supabase assignments for this specific shift/date window
-      if (assignmentsData && assignmentsData.length > 0) {
-        assignmentsData.forEach(row => {
-          if (row.staff_name && row.cycles && !latestAssignments[row.staff_name]) {
-            latestAssignments[row.staff_name] = row.cycles;
-          }
-        });
-      }
-      
-      // 2. Fall back to local storage ONLY for this specific report date
-      const localForDate = getStoredAssignments(reportDateKey);
-      if (Object.keys(latestAssignments).length === 0) {
-        latestAssignments = localForDate;
-      } else {
-        Object.entries(localForDate).forEach(([s, c]) => {
-          if (!latestAssignments[s]) latestAssignments[s] = c;
-        });
-      }
-      
-      setCurrentAssignments(latestAssignments);
-      saveStoredAssignments(latestAssignments, reportDateKey);
+      // Assignments are fetched strictly via fetchAssignmentsForDate(assignDateKey)
+      // so changing the Daily Report date never leaks previous dates into Assign Cycles.
 
       if (tasksData) {
         const seenTasks = new Set();
@@ -677,6 +807,53 @@ export default function AdminDashboard() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDate, isAuthenticated]);
+
+  // Dedicated effect for Assign Cycles tab: strictly loads only the selected assignDateKey (defaults to Today)
+  // and handles midnight date rollover so previous day's assignments never bleed into today.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    fetchAssignmentsForDate(assignDateKey, true);
+    fetchRecentAssignmentDates();
+
+    const handleDayRolloverCheck = () => {
+      const nowKey = getLocalDateKey();
+      if (lastTodayKeyRef.current !== nowKey) {
+        const wasOnPreviousToday = assignDateKey === lastTodayKeyRef.current;
+        lastTodayKeyRef.current = nowKey;
+        if (wasOnPreviousToday) {
+          setAssignDateKey(nowKey);
+        }
+        fetchRecentAssignmentDates();
+      }
+    };
+
+    const assignChannel = supabase
+      .channel('admin-assignments-live')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => {
+        fetchAssignmentsForDate(assignDateKey, false);
+        fetchRecentAssignmentDates();
+      })
+      .subscribe();
+
+    window.addEventListener('focus', handleDayRolloverCheck);
+    const rolloverTimer = setInterval(handleDayRolloverCheck, 60000);
+
+    return () => {
+      supabase.removeChannel(assignChannel);
+      window.removeEventListener('focus', handleDayRolloverCheck);
+      clearInterval(rolloverTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated, assignDateKey]);
+
+  useEffect(() => {
+    if (activeTab === 'assign' && isAuthenticated) {
+      fetchAssignmentsForDate(assignDateKey, false);
+      fetchRecentAssignmentDates();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, isAuthenticated]);
 
   const fetchGlobal = async () => {
     setIsLoadingGlobal(true);
@@ -874,14 +1051,18 @@ export default function AdminDashboard() {
     if (rows.length === 0) {
       tableHtml = '<p class="text-sm text-gray-900">No home cycles were submitted for this shift.</p>';
     } else {
-      const trs = rows.map(r => `
+      const trs = rows.map(r => {
+        const keyLabel = r.key_status === 'key_taken' ? 'Key Taken' : r.key_status === 'key_placed' ? 'Key Placed' : '—';
+        return `
         <tr>
           <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${r.manual_name || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${r.home_cycle_id || '—'}</td>
+          <td class="border border-gray-400 py-2 px-3 text-gray-900">${keyLabel}</td>
           <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${r.old_battery_id || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${r.new_battery_id || '—'}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
       tableHtml = `
         <div class="overflow-x-auto my-3 table-box-wrapper">
           <table class="w-full text-sm text-left border-collapse border border-gray-400">
@@ -889,6 +1070,7 @@ export default function AdminDashboard() {
               <tr>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
+                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
               </tr>
@@ -957,14 +1139,18 @@ export default function AdminDashboard() {
     if (!homeCyclesList || homeCyclesList.length === 0) {
       tableHtml = '<p class="text-sm text-gray-900">No home cycles were submitted for this shift.</p>';
     } else {
-      const trs = homeCyclesList.map(row => `
+      const trs = homeCyclesList.map(row => {
+        const keyLabel = row.key_status === 'key_taken' ? 'Key Taken' : row.key_status === 'key_placed' ? 'Key Placed' : '—';
+        return `
         <tr>
           <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${row.manual_name || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${row.home_cycle_id || '—'}</td>
+          <td class="border border-gray-400 py-2 px-3 text-gray-900">${keyLabel}</td>
           <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${row.old_battery_id || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${row.new_battery_id || '—'}</td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
       tableHtml = `
         <div class="overflow-x-auto my-3 table-box-wrapper">
           <table class="w-full text-sm text-left border-collapse border border-gray-400">
@@ -972,6 +1158,7 @@ export default function AdminDashboard() {
               <tr>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
+                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
               </tr>
@@ -1714,12 +1901,50 @@ export default function AdminDashboard() {
     const nodes = getEditableSectionNodes();
     const liveStaffWorkList = Array.from(staffWork.entries()).map(([staff, acts]) => `${staff}: ${acts.join('; ')}.`);
 
+    // Roster of every staff name known for this shift (used to attribute admin-written notes to people)
+    const knownStaffSet = new Set([
+      'Kabir', 'Laxman', 'Anish', 'Surya', 'Ram', 'Kiran', 'Dipesh', 'Sandesh', 'Anuj', 'Priyanshu', 'Bishal', 'Kushal',
+      ...routineStaff,
+      ...pretaskStaff,
+      ...Object.keys(currentAssignments || {}),
+      ...String(data?.overall?.staff || '').split(','),
+      ...String(data?.station?.staff || '').split(','),
+      ...maintenance.map(m => m.staffName),
+      ...(data?.home_cycles || []).map(h => h.manual_name),
+      ...(data?.battery_swaps || []).map(s => s.staff_name),
+      ...(data?.battery_tests || []).map(b => b.staff_name),
+      dailyAssignments?.overall,
+      dailyAssignments?.station
+    ].map(n => String(n || '').trim()).filter(n => n && !/^(not|none|staff)\b/i.test(n)));
+
+    // Admin-written notes typed in the Notes editor
+    const adminNotes = Object.entries(overrides || {})
+      .filter(([key, val]) => key !== 'individual' && String(val || '').trim())
+      .map(([key, val]) => ({ section: sectionTitles[key] || key, text: String(val).trim() }));
+    if (String(overrides?.individual || '').trim()) {
+      adminNotes.push({ section: 'Individual Staff Work (admin note)', text: overrides.individual.trim() });
+    }
+
     const sections = nodes.map((sec, idx) => {
       const heading = sec.querySelector('h3, h2');
       const title = heading ? heading.innerText.trim() : `Section ${idx + 1}`;
+      const isGeneratedSummary = /executive|opening|individual\s*staff|closing\s*summary/i.test(title);
       const paragraphs = Array.from(sec.querySelectorAll('p'))
         .map(p => (p.innerText || '').trim())
         .filter(Boolean);
+
+      // Full free text of the section (captures text admins typed directly into the live report, even outside <p>)
+      let freeText = '';
+      try {
+        const clone = sec.cloneNode(true);
+        clone.querySelectorAll('h2, h3, table, button, .print\\:hidden').forEach(n => n.remove());
+        freeText = (clone.innerText || clone.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+      } catch {
+        freeText = paragraphs.join('\n');
+      }
+      if (!isGeneratedSummary && freeText && sec.classList.contains('custom-report-section')) {
+        adminNotes.push({ section: title, text: freeText });
+      }
 
       const tables = [];
       const tableEls = sec.querySelectorAll('table');
@@ -1740,9 +1965,22 @@ export default function AdminDashboard() {
         }
       });
       const rows = tables.flatMap(t => t.rows);
-      return { title, paragraphs, tables, rows };
+      return {
+        title,
+        isGeneratedSummary,
+        paragraphs: isGeneratedSummary ? [] : paragraphs,
+        text: isGeneratedSummary ? '' : freeText,
+        tables,
+        rows
+      };
     });
-    return { date: todayStr, sections, staffWorkLive: liveStaffWorkList };
+    return {
+      date: todayStr,
+      sections,
+      staffWorkLive: liveStaffWorkList,
+      adminNotes,
+      knownStaff: Array.from(knownStaffSet)
+    };
   };
 
   const handleAnalyzeReportAndGenerateSummaries = async (target = 'all') => {
@@ -1769,7 +2007,7 @@ export default function AdminDashboard() {
           bodyHtml = `<div class="flex flex-col gap-2.5">${textOrArray
             .map(line => {
               const parts = String(line).split(':');
-              if (parts.length > 1) {
+              if (parts.length > 1 && parts[0].trim().length <= 40) {
                 const staffPart = parts.shift();
                 return `<p class="text-sm leading-relaxed text-gray-900"><span class="font-bold">${staffPart}:</span>${parts.join(':')}</p>`;
               }
@@ -2409,31 +2647,138 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                {/* 3. Today's Assigned Cycles Display with Mobile & Desktop Inline Edit / Delete */}
+                {/* 3. Assigned Cycles Display (Strictly Today by default + Date Picker for Previous Dates) */}
                 <div className="bg-white p-5 sm:p-6 rounded-2xl border border-black/[0.06]">
-                  <div className="flex items-center justify-between gap-2 mb-4">
-                    <h3 className="text-[#1D1D1F] text-[17px] font-semibold tracking-tight">Today's Assigned Cycles</h3>
-                    {Object.keys(currentAssignments).length > 0 && (
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-[#1D1D1F] text-[17px] font-semibold tracking-tight">
+                          {isViewingTodayAssignments
+                            ? "Today's Assigned Cycles"
+                            : `Assigned Cycles — ${formatDateKeyLabel(assignDateKey)}`}
+                        </h3>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                          isViewingTodayAssignments
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200/80'
+                        }`}>
+                          {isViewingTodayAssignments ? assignDateKey : `Previous Date (${assignDateKey})`}
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#86868B] mt-0.5">
+                        {isViewingTodayAssignments
+                          ? 'Showing strictly today’s assignments. Pick a previous date to review past history.'
+                          : 'Viewing historical assignments (read-only). Return to Today to manage active assignments.'}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex items-center bg-[#F5F5F7] hover:bg-[#EBEBED] border border-black/[0.05] rounded-full px-3 py-1.5 gap-2 transition">
+                        <Calendar size={14} className="text-[#6E6E73] shrink-0" />
+                        <input
+                          type="date"
+                          max={todayAssignKey}
+                          value={assignDateKey}
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              setEditingAssignment(null);
+                              setAssignDateKey(e.target.value);
+                            }
+                          }}
+                          className="bg-transparent border-none text-[#1D1D1F] text-xs font-medium outline-none cursor-pointer"
+                          title="Select date to view assigned cycles"
+                        />
+                      </div>
+
+                      {!isViewingTodayAssignments && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingAssignment(null);
+                              setAssignDateKey(todayAssignKey);
+                            }}
+                            className="px-3.5 py-1.5 bg-[#1D1D1F] hover:bg-black text-white rounded-full text-xs font-semibold transition active:scale-95"
+                          >
+                            Back to Today
+                          </button>
+                          {Object.keys(currentAssignments).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleCopyAssignmentsToToday}
+                              className="px-3.5 py-1.5 bg-[#F5F5F7] hover:bg-[#E8E8ED] text-[#1D1D1F] rounded-full text-xs font-semibold transition active:scale-95"
+                            >
+                              Copy to Today
+                            </button>
+                          )}
+                        </>
+                      )}
+
+                      {isViewingTodayAssignments && Object.keys(currentAssignments).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearAllAssignments}
+                          className="text-xs font-medium text-[#86868B] hover:text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 transition"
+                        >
+                          Clear All
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Quick Date Pills for Today + Recent Previous Dates */}
+                  {recentAssignmentDates.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-3 mb-4 border-b border-black/[0.05] no-scrollbar">
+                      <span className="text-[11px] font-semibold text-[#86868B] uppercase tracking-wider mr-1 shrink-0">Dates:</span>
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm("Clear all assigned cycles for today?")) {
-                            persistAssignments({}, []);
-                          }
+                          setEditingAssignment(null);
+                          setAssignDateKey(todayAssignKey);
                         }}
-                        className="text-xs font-medium text-[#86868B] hover:text-red-600 px-3 py-1.5 rounded-full hover:bg-red-50 transition"
+                        className={`whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold transition ${
+                          isViewingTodayAssignments
+                            ? 'bg-[#1D1D1F] text-white'
+                            : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-[#EAEAEA]'
+                        }`}
                       >
-                        Clear All
+                        Today
                       </button>
-                    )}
-                  </div>
+                      {recentAssignmentDates.map((dKey) => (
+                        <button
+                          key={dKey}
+                          type="button"
+                          onClick={() => {
+                            setEditingAssignment(null);
+                            setAssignDateKey(dKey);
+                          }}
+                          className={`whitespace-nowrap px-3 py-1 rounded-full text-xs font-semibold transition ${
+                            assignDateKey === dKey
+                              ? 'bg-[#1D1D1F] text-white'
+                              : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-[#EAEAEA]'
+                          }`}
+                        >
+                          {formatDateKeyLabel(dKey, todayAssignKey)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-                  {Object.keys(currentAssignments).length === 0 ? (
-                    <p className="text-sm text-[#86868B]">No cycles have been assigned to anyone for today.</p>
+                  {isLoadingAssignments ? (
+                    <div className="py-6 flex items-center justify-center gap-2 text-sm text-[#86868B]">
+                      <Loader2 size={15} className="animate-spin text-[#1D1D1F]" />
+                      Loading assigned cycles for {formatDateKeyLabel(assignDateKey, todayAssignKey)}...
+                    </div>
+                  ) : Object.keys(currentAssignments).length === 0 ? (
+                    <p className="text-sm text-[#86868B]">
+                      {isViewingTodayAssignments
+                        ? 'No cycles have been assigned to anyone for today.'
+                        : `No assigned cycles were recorded for ${formatDateKeyLabel(assignDateKey, todayAssignKey)} (${assignDateKey}).`}
+                    </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3.5">
                       {Object.entries(currentAssignments).map(([staff, cycles]) => {
-                        const isEditingThis = editingAssignment && editingAssignment.originalStaff === staff;
+                        const isEditingThis = isViewingTodayAssignments && editingAssignment && editingAssignment.originalStaff === staff;
                         return (
                           <div key={staff} className="p-4 bg-[#F5F5F7]/70 rounded-2xl border border-black/[0.05] flex flex-col justify-between gap-3">
                             {isEditingThis ? (
@@ -2480,24 +2825,26 @@ export default function AdminDashboard() {
                                 <div>
                                   <div className="flex items-center justify-between gap-2 mb-2.5">
                                     <h4 className="font-semibold text-[#1D1D1F] text-[15px] tracking-tight">{staff}</h4>
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => setEditingAssignment({ originalStaff: staff, staff, cycles })}
-                                        className="p-1.5 text-[#86868B] hover:text-[#1D1D1F] hover:bg-white rounded-lg transition"
-                                        title="Edit name or cycles"
-                                      >
-                                        <Edit3 size={14} />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteAssignment(staff)}
-                                        className="p-1.5 text-[#86868B] hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-                                        title="Delete assignment"
-                                      >
-                                        <Trash2 size={14} />
-                                      </button>
-                                    </div>
+                                    {isViewingTodayAssignments && (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingAssignment({ originalStaff: staff, staff, cycles })}
+                                          className="p-1.5 text-[#86868B] hover:text-[#1D1D1F] hover:bg-white rounded-lg transition"
+                                          title="Edit name or cycles"
+                                        >
+                                          <Edit3 size={14} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteAssignment(staff)}
+                                          className="p-1.5 text-[#86868B] hover:text-red-600 hover:bg-red-50 rounded-lg transition"
+                                          title="Delete assignment"
+                                        >
+                                          <Trash2 size={14} />
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
                                   <div className="flex flex-wrap gap-1.5">
                                     {String(cycles).split(',').map((c, i) => c.trim()).filter(Boolean).map((cId, i) => (
@@ -4195,6 +4542,7 @@ export default function AdminDashboard() {
                       <tr>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
+                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
                       </tr>
@@ -4204,6 +4552,9 @@ export default function AdminDashboard() {
                         <tr key={`home-${i}`}>
                           <td className="border border-gray-400 py-2 px-3 font-medium text-gray-900">{row.manual_name}</td>
                           <td className="border border-gray-400 py-2 px-3 text-gray-900">{row.home_cycle_id || '—'}</td>
+                          <td className="border border-gray-400 py-2 px-3 text-gray-900">
+                            {row.key_status === 'key_taken' ? 'Key Taken' : row.key_status === 'key_placed' ? 'Key Placed' : '—'}
+                          </td>
                           <td className="border border-gray-400 py-2 px-3 font-mono text-gray-900">{row.old_battery_id || '—'}</td>
                           <td className="border border-gray-400 py-2 px-3 font-mono text-gray-900">{row.new_battery_id || '—'}</td>
                         </tr>
