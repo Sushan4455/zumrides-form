@@ -2545,7 +2545,6 @@ export default function AdminDashboard() {
                     ...Object.keys(currentAssignments || {})
                   ]}
                   geminiApiKey={geminiApiKey}
-                  onSaveGeminiKey={handleSaveGeminiKey}
                   onLoadIntoForm={(rows) => {
                     setAssignmentRows(rows.map((r, i) => ({ id: Date.now() + i, staff: r.staff, cycles: r.cycles })));
                     setAssignMsg(`📄 Loaded ${rows.length} scanned staff assignment(s) into the form!`);

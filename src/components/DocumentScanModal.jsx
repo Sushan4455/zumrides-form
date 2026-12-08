@@ -75,7 +75,6 @@ export default function DocumentScanModal({
   onClose,
   knownStaff = [],
   geminiApiKey = '',
-  onSaveGeminiKey,
   onLoadIntoForm,
   onAssignDirectly
 }) {
@@ -93,7 +92,6 @@ export default function DocumentScanModal({
   const [extractError, setExtractError] = useState('');
   const [extractedRows, setExtractedRows] = useState([]);
   const [aiNotes, setAiNotes] = useState('');
-  const [inlineKeyInput, setInlineKeyInput] = useState('');
   const [isAssigningNow, setIsAssigningNow] = useState(false);
 
   const stopCamera = () => {
@@ -239,7 +237,7 @@ export default function DocumentScanModal({
     setExtractError('');
     setIsExtracting(true);
     try {
-      const activeKey = getStoredGeminiApiKey(inlineKeyInput || geminiApiKey);
+      const activeKey = getStoredGeminiApiKey(geminiApiKey);
       const result = await extractAssignmentsFromImagesWithAI(pages, knownStaff, activeKey);
       if (result.assignments.length === 0) {
         setExtractError('AI read the page(s) but could not find any staff + cycle pairs. Try a clearer photo or B&W filter.');
@@ -278,7 +276,6 @@ export default function DocumentScanModal({
   if (!open) return null;
 
   const activePage = pages[activePageIdx];
-  const hasApiKey = Boolean(getStoredGeminiApiKey(inlineKeyInput || geminiApiKey));
 
   return (
     <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -484,32 +481,6 @@ export default function DocumentScanModal({
                   <span>+ File</span>
                 </button>
               </div>
-
-              {!hasApiKey && (
-                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col gap-2">
-                  <label className="text-xs font-semibold text-amber-900">
-                    Gemini API Key needed to read the scanned page:
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={inlineKeyInput}
-                      onChange={(e) => setInlineKeyInput(e.target.value)}
-                      placeholder="Paste Gemini API key..."
-                      className="flex-1 px-3 py-2 rounded-xl bg-white border border-amber-300 text-xs text-[#1D1D1F] outline-none"
-                    />
-                    {inlineKeyInput.trim() && onSaveGeminiKey && (
-                      <button
-                        type="button"
-                        onClick={() => onSaveGeminiKey(inlineKeyInput.trim())}
-                        className="px-3 py-2 rounded-xl bg-amber-900 text-white text-xs font-semibold"
-                      >
-                        Save Key
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
 
               {extractError && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
