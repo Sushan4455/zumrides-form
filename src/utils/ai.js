@@ -1,7 +1,8 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase } from '../supabaseClient';
 
-export const DEFAULT_GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
+export const DEFAULT_SCAN_API_KEY = (import.meta.env.VITE_SCAN_API_KEY || import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+export const DEFAULT_GEMINI_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY || DEFAULT_SCAN_API_KEY).trim();
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
 export const GEMINI_KEY_SETTING_PREFIX = 'setting:gemini_key:';
 
@@ -482,9 +483,7 @@ export const extractAssignmentsFromImagesWithAI = async (
   if (!API_KEY) {
     API_KEY = await syncGeminiApiKeyFromSupabase();
   }
-  if (!API_KEY) {
-    throw new Error('Gemini API key is missing. Add your Gemini API key in Admin AI Settings.');
-  }
+  const keysToTry = Array.from(new Set([API_KEY, DEFAULT_SCAN_API_KEY].filter(Boolean)));
   if (!Array.isArray(images) || images.length === 0) {
     throw new Error('Please capture or select at least one page image first.');
   }
@@ -531,7 +530,17 @@ Rules:
 5. Ignore crossed-out items if clearly crossed out. Do not invent any staff or cycle IDs not visible on the page.
 `;
 
-  let text = await generateWithFallback(API_KEY, [{ text: prompt }, ...imageParts]);
+  let text = '';
+  let lastVisionErr = null;
+  for (const keyCandidate of keysToTry) {
+    try {
+      text = await generateWithFallback(keyCandidate, [{ text: prompt }, ...imageParts]);
+      if (text) break;
+    } catch (e) {
+      lastVisionErr = e;
+    }
+  }
+  if (!text) throw lastVisionErr || new Error('Unable to scan page with AI.');
   text = text.trim();
   if (text.startsWith('```json')) text = text.substring(7);
   else if (text.startsWith('```')) text = text.substring(3);
@@ -574,9 +583,7 @@ export const readIdFromImageWithAI = async (dataUrl, fieldType = 'battery', cust
   if (!API_KEY) {
     API_KEY = await syncGeminiApiKeyFromSupabase();
   }
-  if (!API_KEY) {
-    throw new Error('Gemini API key is missing. Add your Gemini API key in Admin AI Settings.');
-  }
+  const keysToTry = Array.from(new Set([API_KEY, DEFAULT_SCAN_API_KEY].filter(Boolean)));
 
   const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
   if (!match) {
@@ -597,10 +604,20 @@ Important:
 - Respond ONLY with the clean ID string (for example: BAT-119). No quotes, no explanation. If none is visible, respond with NONE.
 `;
 
-  const text = await generateWithFallback(API_KEY, [
-    { text: prompt },
-    { inlineData: { mimeType: match[1], data: match[2] } }
-  ]);
+  let text = '';
+  let lastVisionErr = null;
+  for (const keyCandidate of keysToTry) {
+    try {
+      text = await generateWithFallback(keyCandidate, [
+        { text: prompt },
+        { inlineData: { mimeType: match[1], data: match[2] } }
+      ]);
+      if (text) break;
+    } catch (e) {
+      lastVisionErr = e;
+    }
+  }
+  if (!text) throw lastVisionErr || new Error('Could not read ID from the sticker.');
 
   const cleaned = String(text || '')
     .replace(/^["'`\s]+|["'`\s]+$/g, '')

@@ -5177,25 +5177,6 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              {/* 3. Google Gemini API Key Input (Pre-configured with your key) */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-semibold uppercase tracking-wider text-[#86868B]">
-                    Google Gemini AI API Key
-                  </label>
-                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#F5F5F7] text-[#1D1D1F]">
-                    Active
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  placeholder="Paste your Google Gemini API key..."
-                  value={geminiApiKey}
-                  onChange={e => handleSaveGeminiKey(e.target.value)}
-                  className="w-full p-3 rounded-xl bg-[#F5F5F7] border border-black/[0.06] outline-none focus:bg-white focus:ring-2 focus:ring-black/10 text-xs text-[#1D1D1F] font-mono transition"
-                />
-              </div>
-
               <div className="flex justify-end pt-3 border-t border-black/[0.06]">
                 <button
                   type="button"
