@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2 } from 'lucide-react';
+import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2, ScanLine } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import QrScannerModal from './QrScannerModal';
 import {
   getCurrentShiftWindow,
   getLocalDateKey,
@@ -93,6 +94,9 @@ export default function TaskForm({ taskType, staffName, onBack }) {
   // For Home Cycle - tomorrow's Check Key Place notifications (items taken on a previous date)
   const [pendingKeyReminders, setPendingKeyReminders] = useState([]);
   const [resolvingKeyId, setResolvingKeyId] = useState(null);
+
+  // QR / barcode scanner target: { cycleRowId, field, title }
+  const [scanTarget, setScanTarget] = useState(null);
 
   useEffect(() => {
     const saved = localStorage.getItem(`zum_draft_${taskType}`);
@@ -664,6 +668,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           homeCyclesToInsert.push({
             manual_name: staffName || 'Staff',
             home_cycle_id: cleanHomeCycleId,
+            old_battery_id: (c.batteryId || '').trim() || null,
             key_status: c.keyStatus || null
           });
         }
@@ -751,9 +756,10 @@ export default function TaskForm({ taskType, staffName, onBack }) {
             const { error } = await supabase.from('home_cycles').insert(homeCyclesToInsert);
             if (error) {
               // Graceful fallback if optional key_status column hasn't been added to home_cycles yet
-              const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id }) => ({
+              const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id, old_battery_id }) => ({
                 manual_name,
-                home_cycle_id
+                home_cycle_id,
+                old_battery_id
               }));
               const { error: fallbackErr } = await supabase.from('home_cycles').insert(fallbackRows);
               if (fallbackErr) console.error('Supabase home_cycles err:', fallbackErr);
@@ -975,6 +981,14 @@ export default function TaskForm({ taskType, staffName, onBack }) {
 
   return (
     <form onSubmit={handleSubmit} className="w-full relative">
+      <QrScannerModal
+        open={!!scanTarget}
+        title={scanTarget?.title}
+        onClose={() => setScanTarget(null)}
+        onScan={(value) => {
+          if (scanTarget && value) updateCycle(scanTarget.cycleRowId, scanTarget.field, value);
+        }}
+      />
       <div className="mb-6">
         <h2 className="text-2xl  text-gray-900 capitalize">{displayTitle} Form</h2>
         <p className="text-gray-500  mt-1">Staff: {staffName || 'Not Selected'}</p>
@@ -1243,9 +1257,34 @@ export default function TaskForm({ taskType, staffName, onBack }) {
                   </div>
                 )}
 
-                <div className="mb-5">
+                <div className="mb-4">
                   <label className="block text-sm text-gray-500 mb-1">Home Cycle ID</label>
-                  <input required type="text" className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. 249" value={cycle.homeCycleId || ''} onChange={e => updateCycle(cycle.id, 'homeCycleId', e.target.value)} />
+                  <div className="flex gap-2">
+                    <input required type="text" className="flex-1 min-w-0 p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. 249" value={cycle.homeCycleId || ''} onChange={e => updateCycle(cycle.id, 'homeCycleId', e.target.value)} />
+                    <button
+                      type="button"
+                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'homeCycleId', title: 'Scan Cycle QR / Barcode' })}
+                      className="shrink-0 px-4 rounded-xl bg-gray-900 hover:bg-black text-white flex items-center gap-1.5 text-sm font-semibold active:scale-95 transition"
+                      aria-label="Scan cycle code"
+                    >
+                      <ScanLine size={18} /> Scan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mb-5">
+                  <label className="block text-sm text-gray-500 mb-1">Battery Number</label>
+                  <div className="flex gap-2">
+                    <input type="text" className="flex-1 min-w-0 p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. BAT-25 or scan" value={cycle.batteryId || ''} onChange={e => updateCycle(cycle.id, 'batteryId', e.target.value)} />
+                    <button
+                      type="button"
+                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'batteryId', title: 'Scan Battery QR / Barcode' })}
+                      className="shrink-0 px-4 rounded-xl bg-gray-900 hover:bg-black text-white flex items-center gap-1.5 text-sm font-semibold active:scale-95 transition"
+                      aria-label="Scan battery code"
+                    >
+                      <ScanLine size={18} /> Scan
+                    </button>
+                  </div>
                 </div>
 
                 <div className="mb-4">

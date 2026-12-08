@@ -1058,8 +1058,7 @@ export default function AdminDashboard() {
           <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${r.manual_name || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${r.home_cycle_id || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${keyLabel}</td>
-          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${r.old_battery_id || '—'}</td>
-          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${r.new_battery_id || '—'}</td>
+          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${r.old_battery_id || r.new_battery_id || '—'}</td>
         </tr>
       `;
       }).join('');
@@ -1071,8 +1070,7 @@ export default function AdminDashboard() {
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
-                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
-                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
+                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Battery</th>
               </tr>
             </thead>
             <tbody>${trs}</tbody>
@@ -1146,8 +1144,7 @@ export default function AdminDashboard() {
           <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${row.manual_name || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${row.home_cycle_id || '—'}</td>
           <td class="border border-gray-400 py-2 px-3 text-gray-900">${keyLabel}</td>
-          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${row.old_battery_id || '—'}</td>
-          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${row.new_battery_id || '—'}</td>
+          <td class="border border-gray-400 py-2 px-3 font-mono text-gray-900">${row.old_battery_id || row.new_battery_id || '—'}</td>
         </tr>
       `;
       }).join('');
@@ -1159,8 +1156,7 @@ export default function AdminDashboard() {
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
                 <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
-                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
-                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
+                <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Battery</th>
               </tr>
             </thead>
             <tbody>${trs}</tbody>
@@ -4543,8 +4539,7 @@ export default function AdminDashboard() {
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Name</th>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle</th>
                         <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Key</th>
-                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Old Battery</th>
-                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">New Battery</th>
+                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Battery</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -4555,8 +4550,7 @@ export default function AdminDashboard() {
                           <td className="border border-gray-400 py-2 px-3 text-gray-900">
                             {row.key_status === 'key_taken' ? 'Key Taken' : row.key_status === 'key_placed' ? 'Key Placed' : '—'}
                           </td>
-                          <td className="border border-gray-400 py-2 px-3 font-mono text-gray-900">{row.old_battery_id || '—'}</td>
-                          <td className="border border-gray-400 py-2 px-3 font-mono text-gray-900">{row.new_battery_id || '—'}</td>
+                          <td className="border border-gray-400 py-2 px-3 font-mono text-gray-900">{row.old_battery_id || row.new_battery_id || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
