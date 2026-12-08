@@ -14,6 +14,7 @@ import {
   saveLocalKeyReminders,
   removeLocalKeyReminderByKey
 } from "./utils";
+import { GEMINI_KEY_SETTING_PREFIX } from "./utils/ai";
 
 function App() {
   const [selectedTask, setSelectedTask] = useState(() => localStorage.getItem('zum_selectedTask') || null);
@@ -56,6 +57,12 @@ function App() {
             data.forEach(d => {
               if (d.date_key === 'GLOBAL' && d.type.startsWith('setting:hide_')) {
                 hiddenMap[d.type.split('setting:hide_')[1]] = true;
+              }
+              if (d.date_key === 'GLOBAL' && d.type.startsWith(GEMINI_KEY_SETTING_PREFIX)) {
+                const remoteKey = d.type.slice(GEMINI_KEY_SETTING_PREFIX.length).trim();
+                if (remoteKey) {
+                  try { localStorage.setItem('zum_gemini_api_key', remoteKey); } catch (err) {}
+                }
               }
             });
             setHiddenForms(hiddenMap);

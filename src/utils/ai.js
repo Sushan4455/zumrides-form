@@ -1,7 +1,9 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { supabase } from '../supabaseClient';
 
 export const DEFAULT_GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY || '';
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+export const GEMINI_KEY_SETTING_PREFIX = 'setting:gemini_key:';
 
 export const getStoredGeminiApiKey = (overrideKey = '') => {
   if (overrideKey && overrideKey.trim()) return overrideKey.trim();
@@ -10,6 +12,41 @@ export const getStoredGeminiApiKey = (overrideKey = '') => {
     if (saved && saved.trim()) return saved.trim();
   } catch (e) {}
   return (import.meta.env.VITE_GEMINI_API_KEY || DEFAULT_GEMINI_API_KEY).trim();
+};
+
+export const syncGeminiApiKeyFromSupabase = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('schedule_overrides')
+      .select('type')
+      .eq('date_key', 'GLOBAL')
+      .like('type', `${GEMINI_KEY_SETTING_PREFIX}%`)
+      .limit(1);
+    if (!error && data && data[0]?.type) {
+      const key = data[0].type.slice(GEMINI_KEY_SETTING_PREFIX.length).trim();
+      if (key) {
+        try { localStorage.setItem('zum_gemini_api_key', key); } catch (e) {}
+        return key;
+      }
+    }
+  } catch (e) {}
+  return getStoredGeminiApiKey();
+};
+
+export const saveGeminiApiKeyToSupabase = async (apiKey) => {
+  const clean = String(apiKey || '').trim();
+  try {
+    await supabase
+      .from('schedule_overrides')
+      .delete()
+      .eq('date_key', 'GLOBAL')
+      .like('type', `${GEMINI_KEY_SETTING_PREFIX}%`);
+    if (clean) {
+      await supabase
+        .from('schedule_overrides')
+        .insert([{ date_key: 'GLOBAL', type: `${GEMINI_KEY_SETTING_PREFIX}${clean}` }]);
+    }
+  } catch (e) {}
 };
 
 const normalizeParts = (promptOrParts) => {
@@ -441,9 +478,12 @@ export const extractAssignmentsFromImagesWithAI = async (
   knownStaff = [],
   customApiKey = ''
 ) => {
-  const API_KEY = getStoredGeminiApiKey(customApiKey);
+  let API_KEY = getStoredGeminiApiKey(customApiKey);
   if (!API_KEY) {
-    throw new Error('Gemini API key is missing. Add your Gemini API key in AI Settings to scan pages.');
+    API_KEY = await syncGeminiApiKeyFromSupabase();
+  }
+  if (!API_KEY) {
+    throw new Error('Gemini API key is missing. Add your Gemini API key in Admin AI Settings.');
   }
   if (!Array.isArray(images) || images.length === 0) {
     throw new Error('Please capture or select at least one page image first.');
@@ -526,4 +566,49 @@ Rules:
     })),
     notes: typeof parsed?.notes === 'string' ? parsed.notes.trim() : ''
   };
+};
+
+// Read a printed Battery ID (e.g. "BAT-119") or Cycle ID (e.g. "249") from a sticker photo
+export const readIdFromImageWithAI = async (dataUrl, fieldType = 'battery', customApiKey = '') => {
+  let API_KEY = getStoredGeminiApiKey(customApiKey);
+  if (!API_KEY) {
+    API_KEY = await syncGeminiApiKeyFromSupabase();
+  }
+  if (!API_KEY) {
+    throw new Error('Gemini API key is missing. Add your Gemini API key in Admin AI Settings.');
+  }
+
+  const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) {
+    throw new Error('Invalid image data.');
+  }
+
+  const targetDesc =
+    fieldType === 'cycle'
+      ? 'Cycle ID (such as a number like "249", "101", or code like "CYC-100")'
+      : 'Battery ID printed on the sticker (such as "BAT-119", "BAT-25", "B-12", etc.)';
+
+  const prompt = `
+Look at this photo of a sticker/label and read the printed ${targetDesc}.
+Important:
+- Read the human-readable printed ID text next to or on the sticker (for example: BAT-119).
+- If multiple stickers are visible, return ONLY the main/closest centered one.
+- Ignore small factory/manufacturer serial numbers or fine print.
+- Respond ONLY with the clean ID string (for example: BAT-119). No quotes, no explanation. If none is visible, respond with NONE.
+`;
+
+  const text = await generateWithFallback(API_KEY, [
+    { text: prompt },
+    { inlineData: { mimeType: match[1], data: match[2] } }
+  ]);
+
+  const cleaned = String(text || '')
+    .replace(/^["'`\s]+|["'`\s]+$/g, '')
+    .split(/\r?\n/)[0]
+    .trim();
+
+  if (!cleaned || /^none$/i.test(cleaned)) {
+    throw new Error('Could not read a clear ID from the photo. Hold the sticker closer and try again.');
+  }
+  return cleaned;
 };

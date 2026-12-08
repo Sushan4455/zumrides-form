@@ -984,6 +984,8 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       <QrScannerModal
         open={!!scanTarget}
         title={scanTarget?.title}
+        fieldType={scanTarget?.fieldType || 'battery'}
+        defaultMode={scanTarget?.defaultMode || 'label'}
         onClose={() => setScanTarget(null)}
         onScan={(value) => {
           if (scanTarget && value) updateCycle(scanTarget.cycleRowId, scanTarget.field, value);
@@ -1263,7 +1265,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
                     <input required type="text" className="flex-1 min-w-0 p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. 249" value={cycle.homeCycleId || ''} onChange={e => updateCycle(cycle.id, 'homeCycleId', e.target.value)} />
                     <button
                       type="button"
-                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'homeCycleId', title: 'Scan Cycle QR / Barcode' })}
+                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'homeCycleId', fieldType: 'cycle', defaultMode: 'qr', title: 'Scan Cycle ID' })}
                       className="shrink-0 px-4 rounded-xl bg-gray-900 hover:bg-black text-white flex items-center gap-1.5 text-sm font-semibold active:scale-95 transition"
                       aria-label="Scan cycle code"
                     >
@@ -1278,7 +1280,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
                     <input type="text" className="flex-1 min-w-0 p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="e.g. BAT-25 or scan" value={cycle.batteryId || ''} onChange={e => updateCycle(cycle.id, 'batteryId', e.target.value)} />
                     <button
                       type="button"
-                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'batteryId', title: 'Scan Battery QR / Barcode' })}
+                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'batteryId', fieldType: 'battery', defaultMode: 'label', title: 'Scan Battery ID' })}
                       className="shrink-0 px-4 rounded-xl bg-gray-900 hover:bg-black text-white flex items-center gap-1.5 text-sm font-semibold active:scale-95 transition"
                       aria-label="Scan battery code"
                     >

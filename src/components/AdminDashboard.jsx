@@ -15,7 +15,9 @@ import {
   analyzeReportAndGenerateSummariesWithAI,
   executeAICommand,
   getStoredGeminiApiKey,
-  DEFAULT_GEMINI_API_KEY
+  DEFAULT_GEMINI_API_KEY,
+  GEMINI_KEY_SETTING_PREFIX,
+  saveGeminiApiKeyToSupabase
 } from '../utils/ai';
 
 const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwkczy9TswS6OOXiPZr2K13_uPGCU8OTz32oWC5knGHsb2tEykcGYjCYAmENbxQqtu0/exec';
@@ -251,13 +253,27 @@ export default function AdminDashboard() {
           if (d.type.startsWith('overall:')) manualOv[d.date_key] = d.type.split(':')[1];
         });
         const hiddenMap = {};
+        let remoteGeminiKey = '';
         data.forEach(d => {
           if (d.date_key === 'GLOBAL' && d.type.startsWith('setting:hide_')) {
             hiddenMap[d.type.split('setting:hide_')[1]] = true;
           }
+          if (d.date_key === 'GLOBAL' && d.type.startsWith(GEMINI_KEY_SETTING_PREFIX)) {
+            remoteGeminiKey = d.type.slice(GEMINI_KEY_SETTING_PREFIX.length).trim();
+          }
         });
         setHiddenForms(hiddenMap);
         setPostponements({ station: st, overall: ov, manualStation: manualSt, manualOverall: manualOv });
+
+        if (remoteGeminiKey) {
+          setGeminiApiKey(remoteGeminiKey);
+          try { localStorage.setItem('zum_gemini_api_key', remoteGeminiKey); } catch (e) {}
+        } else {
+          const localKey = getStoredGeminiApiKey();
+          if (localKey) {
+            saveGeminiApiKeyToSupabase(localKey);
+          }
+        }
       }
     } catch (e) {
       console.log('Error fetching postponements:', e);
@@ -2070,15 +2086,21 @@ export default function AdminDashboard() {
     }
   };
 
+  const geminiSyncTimerRef = useRef(null);
   const handleSaveGeminiKey = (val) => {
     setGeminiApiKey(val);
+    const trimmed = val.trim();
     try {
-      if (val.trim()) {
-        localStorage.setItem('zum_gemini_api_key', val.trim());
+      if (trimmed) {
+        localStorage.setItem('zum_gemini_api_key', trimmed);
       } else {
         localStorage.removeItem('zum_gemini_api_key');
       }
     } catch (e) {}
+    if (geminiSyncTimerRef.current) clearTimeout(geminiSyncTimerRef.current);
+    geminiSyncTimerRef.current = setTimeout(() => {
+      saveGeminiApiKeyToSupabase(trimmed);
+    }, 500);
   };
 
   const handleRefineEntireReportLanguage = async (styleOverride = null) => {
