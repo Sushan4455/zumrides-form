@@ -12,7 +12,12 @@ export const getStoredGeminiApiKey = (overrideKey = '') => {
   return (import.meta.env.VITE_GEMINI_API_KEY || DEFAULT_GEMINI_API_KEY).trim();
 };
 
-const callVertexOrGeminiRest = async (apiKey, modelName, prompt) => {
+const normalizeParts = (promptOrParts) => {
+  if (Array.isArray(promptOrParts)) return promptOrParts;
+  return [{ text: String(promptOrParts || '') }];
+};
+
+const callVertexOrGeminiRest = async (apiKey, modelName, promptOrParts) => {
   const endpoints = apiKey.startsWith('AQ.')
     ? [
         `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -23,6 +28,7 @@ const callVertexOrGeminiRest = async (apiKey, modelName, prompt) => {
         `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`
       ];
 
+  const parts = normalizeParts(promptOrParts);
   let lastErr = null;
   for (const url of endpoints) {
     try {
@@ -30,7 +36,7 @@ const callVertexOrGeminiRest = async (apiKey, modelName, prompt) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }]
+          contents: [{ role: 'user', parts }]
         })
       });
       if (!res.ok) {
@@ -47,18 +53,19 @@ const callVertexOrGeminiRest = async (apiKey, modelName, prompt) => {
   throw lastErr || new Error('Gemini API request failed');
 };
 
-const generateWithFallback = async (apiKey, prompt) => {
+const generateWithFallback = async (apiKey, promptOrParts) => {
+  const parts = normalizeParts(promptOrParts);
   let lastError = null;
 
   for (const modelName of GEMINI_MODELS) {
     try {
-      return await callVertexOrGeminiRest(apiKey, modelName, prompt);
+      return await callVertexOrGeminiRest(apiKey, modelName, parts);
     } catch (err) {
       lastError = err;
       try {
         const genAI = new GoogleGenerativeAI(apiKey);
         const model = genAI.getGenerativeModel({ model: modelName });
-        const result = await model.generateContent(prompt);
+        const result = await model.generateContent(parts);
         const response = await result.response;
         const text = response.text().trim();
         if (text) return text;
@@ -426,4 +433,97 @@ CRITICAL RULES:
     console.error('Error processing AI command:', error);
     throw new Error('AI Command Error: ' + (error.message || 'Unknown error'));
   }
+};
+
+// Extract staff -> cycle assignments from one or more scanned page photos using Gemini Vision
+export const extractAssignmentsFromImagesWithAI = async (
+  images = [],
+  knownStaff = [],
+  customApiKey = ''
+) => {
+  const API_KEY = getStoredGeminiApiKey(customApiKey);
+  if (!API_KEY) {
+    throw new Error('Gemini API key is missing. Add your Gemini API key in AI Settings to scan pages.');
+  }
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new Error('Please capture or select at least one page image first.');
+  }
+
+  const imageParts = images
+    .map(img => {
+      const dataUrl = img?.dataUrl || '';
+      const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        return { inlineData: { mimeType: match[1], data: match[2] } };
+      }
+      if (img?.base64) {
+        return { inlineData: { mimeType: img.mimeType || 'image/jpeg', data: img.base64 } };
+      }
+      return null;
+    })
+    .filter(Boolean);
+
+  if (imageParts.length === 0) {
+    throw new Error('Could not read the scanned image data.');
+  }
+
+  const rosterHint = knownStaff.length > 0
+    ? `Known staff names (match spelling when a handwritten/printed name clearly refers to one of them): ${knownStaff.join(', ')}.`
+    : '';
+
+  const prompt = `
+You are an operations assistant reading scanned paper/notebook/printed sheet photo(s) to assign cycles to staff.
+Read EVERY page image carefully (handwritten or printed lists, tables, columns, or notes).
+${rosterHint}
+
+Extract every staff member and the cycle IDs/numbers assigned to them.
+Rules:
+1. Respond ONLY with a valid JSON object:
+   {
+     "assignments": [
+       { "staff": "Kabir", "cycles": ["101", "55", "89"] }
+     ],
+     "notes": "optional short note if anything was unclear"
+   }
+2. Do NOT wrap in markdown code fences (\`\`\`json). Output raw JSON only.
+3. Strip "#" or "Cycle" prefixes from cycle IDs (e.g. "#101" -> "101", "CYC-25" -> "CYC-25").
+4. If the same staff member appears on multiple lines or pages, combine all their cycle IDs without duplicates.
+5. Ignore crossed-out items if clearly crossed out. Do not invent any staff or cycle IDs not visible on the page.
+`;
+
+  let text = await generateWithFallback(API_KEY, [{ text: prompt }, ...imageParts]);
+  text = text.trim();
+  if (text.startsWith('```json')) text = text.substring(7);
+  else if (text.startsWith('```')) text = text.substring(3);
+  if (text.endsWith('```')) text = text.substring(0, text.length - 3);
+
+  const parsed = JSON.parse(text.trim());
+  const rawList = Array.isArray(parsed) ? parsed : (parsed?.assignments || []);
+
+  // Merge & deduplicate by staff name (case-insensitive)
+  const merged = new Map();
+  rawList.forEach(item => {
+    const staff = String(item?.staff || '').trim();
+    if (!staff) return;
+    const rawCycles = Array.isArray(item?.cycles)
+      ? item.cycles
+      : String(item?.cycles || '').split(/[,;\s]+/);
+    const cleanCycles = rawCycles
+      .map(c => String(c || '').replace(/^#/, '').trim())
+      .filter(Boolean);
+    if (cleanCycles.length === 0) return;
+
+    const existingKey = Array.from(merged.keys()).find(k => k.toLowerCase() === staff.toLowerCase());
+    const key = existingKey || staff;
+    const prev = merged.get(key) || [];
+    merged.set(key, Array.from(new Set([...prev, ...cleanCycles])));
+  });
+
+  return {
+    assignments: Array.from(merged.entries()).map(([staff, cycles]) => ({
+      staff,
+      cycles: cycles.join(', ')
+    })),
+    notes: typeof parsed?.notes === 'string' ? parsed.notes.trim() : ''
+  };
 };

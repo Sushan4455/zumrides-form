@@ -4,9 +4,10 @@ import {
   Database, Wand2, Loader2, Eye, Trash2, Edit3, AlertTriangle, X, Filter, 
   Wrench, Menu, Bold, Italic, Underline, Type, List, ListOrdered, 
   AlignLeft, AlignCenter, AlignRight, Image as ImageIcon, RotateCcw, 
-  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter 
+  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera 
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import DocumentScanModal from './DocumentScanModal';
 import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel } from '../utils';
 import {
   refineTextWithAI,
@@ -108,6 +109,7 @@ export default function AdminDashboard() {
   const [assignMsg, setAssignMsg] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [assignDateKey, setAssignDateKey] = useState(() => getLocalDateKey());
+  const [showPageScanner, setShowPageScanner] = useState(false);
   const [isLoadingAssignments, setIsLoadingAssignments] = useState(false);
   const [recentAssignmentDates, setRecentAssignmentDates] = useState([]);
   const [currentAssignments, setCurrentAssignments] = useState(() => {
@@ -469,14 +471,7 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleBulkAssign = async (e) => {
-    if (e) e.preventDefault();
-    const validRows = assignmentRows.filter(r => r.staff.trim() && r.cycles.trim());
-    if (validRows.length === 0) {
-      alert("Please enter at least one staff name and cycle ID(s).");
-      return;
-    }
-
+  const assignRowsList = async (validRows) => {
     setAssigning(true);
     setAssignMsg("");
 
@@ -501,10 +496,21 @@ export default function AdminDashboard() {
     });
 
     await persistAssignments(updatedMap, entriesToSync, []);
-    setAssignmentRows([{ id: Date.now(), staff: '', cycles: '' }]);
     setAssignMsg(`✅ Assigned cycles to ${validRows.length} staff member(s)!`);
     setTimeout(() => setAssignMsg(''), 3500);
     setAssigning(false);
+  };
+
+  const handleBulkAssign = async (e) => {
+    if (e) e.preventDefault();
+    const validRows = assignmentRows.filter(r => r.staff.trim() && r.cycles.trim());
+    if (validRows.length === 0) {
+      alert("Please enter at least one staff name and cycle ID(s).");
+      return;
+    }
+
+    await assignRowsList(validRows);
+    setAssignmentRows([{ id: Date.now(), staff: '', cycles: '' }]);
   };
 
   const handleSaveEditAssignment = async () => {
@@ -2509,6 +2515,24 @@ export default function AdminDashboard() {
             {/* Assignments Card */}
             {activeTab === 'assign' && (
               <div className="flex flex-col gap-3.5">
+                <DocumentScanModal
+                  open={showPageScanner}
+                  onClose={() => setShowPageScanner(false)}
+                  knownStaff={[
+                    'Kabir', 'Laxman', 'Anish', 'Surya', 'Dipesh', 'Ram', 'Kiran', 'Sandesh', 'Anuj', 'Priyanshu', 'Bishal', 'Kushal',
+                    ...Object.keys(currentAssignments || {})
+                  ]}
+                  geminiApiKey={geminiApiKey}
+                  onSaveGeminiKey={handleSaveGeminiKey}
+                  onLoadIntoForm={(rows) => {
+                    setAssignmentRows(rows.map((r, i) => ({ id: Date.now() + i, staff: r.staff, cycles: r.cycles })));
+                    setAssignMsg(`📄 Loaded ${rows.length} scanned staff assignment(s) into the form!`);
+                    setTimeout(() => setAssignMsg(''), 3500);
+                  }}
+                  onAssignDirectly={async (rows) => {
+                    await assignRowsList(rows);
+                  }}
+                />
                 {/* 1. Multi-Row Routine Checkup Assigner (Single or Multiple Staff & Cycles at One Time) */}
                 <div className="bg-white p-5 sm:p-6 rounded-2xl border border-black/[0.06]">
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-5">
@@ -2518,13 +2542,22 @@ export default function AdminDashboard() {
                         Type any staff name and assign a single cycle (e.g. 101) or multiple cycles (e.g. 101, 55, 89) at one time.
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setAssignmentRows([...assignmentRows, { id: Date.now() + Math.random(), staff: '', cycles: '' }])}
-                      className="self-start sm:self-auto px-3.5 py-2 bg-[#F5F5F7] text-[#1D1D1F] hover:bg-[#E8E8ED] rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95"
-                    >
-                      <Plus size={14} /> Add Another Person
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => setShowPageScanner(true)}
+                        className="px-3.5 py-2 bg-[#1D1D1F] text-white hover:bg-black rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95"
+                      >
+                        <Camera size={14} /> Scan Page (AI)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssignmentRows([...assignmentRows, { id: Date.now() + Math.random(), staff: '', cycles: '' }])}
+                        className="px-3.5 py-2 bg-[#F5F5F7] text-[#1D1D1F] hover:bg-[#E8E8ED] rounded-full text-xs font-semibold flex items-center gap-1.5 transition active:scale-95"
+                      >
+                        <Plus size={14} /> Add Another Person
+                      </button>
+                    </div>
                   </div>
 
                   <datalist id="admin-staff-suggestions">
