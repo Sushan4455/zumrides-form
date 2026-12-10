@@ -3,7 +3,7 @@ import { supabase } from '../supabaseClient';
 
 export const DEFAULT_SCAN_API_KEY = (import.meta.env.VITE_SCAN_API_KEY || import.meta.env.VITE_GEMINI_API_KEY || '').trim();
 export const DEFAULT_GEMINI_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY || DEFAULT_SCAN_API_KEY).trim();
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+const GEMINI_MODELS = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
 export const GEMINI_KEY_SETTING_PREFIX = 'setting:gemini_key:';
 
 export const getStoredGeminiApiKey = (overrideKey = '') => {
@@ -56,15 +56,10 @@ const normalizeParts = (promptOrParts) => {
 };
 
 const callVertexOrGeminiRest = async (apiKey, modelName, promptOrParts) => {
-  const endpoints = apiKey.startsWith('AQ.')
-    ? [
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`
-      ]
-    : [
-        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`
-      ];
+  const endpoints = [
+    `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://aiplatform.googleapis.com/v1/publishers/google/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`
+  ];
 
   const parts = normalizeParts(promptOrParts);
   let lastErr = null;
@@ -82,7 +77,7 @@ const callVertexOrGeminiRest = async (apiKey, modelName, promptOrParts) => {
         throw new Error(`HTTP ${res.status}: ${errBody}`);
       }
       const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      const text = data?.candidates?.[0]?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('') || '';
       if (text.trim()) return text.trim();
     } catch (e) {
       lastErr = e;
@@ -484,6 +479,9 @@ export const extractAssignmentsFromImagesWithAI = async (
     API_KEY = await syncGeminiApiKeyFromSupabase();
   }
   const keysToTry = Array.from(new Set([API_KEY, DEFAULT_SCAN_API_KEY].filter(Boolean)));
+  if (keysToTry.length === 0) {
+    throw new Error('Gemini API key is not configured. Add VITE_GEMINI_API_KEY or VITE_SCAN_API_KEY to your .env / deployment settings.');
+  }
   if (!Array.isArray(images) || images.length === 0) {
     throw new Error('Please capture or select at least one page image first.');
   }
@@ -545,8 +543,9 @@ Rules:
   if (text.startsWith('```json')) text = text.substring(7);
   else if (text.startsWith('```')) text = text.substring(3);
   if (text.endsWith('```')) text = text.substring(0, text.length - 3);
-
-  const parsed = JSON.parse(text.trim());
+  text = text.trim();
+  const jsonMatch = text.match(/\{[\s\S]*\}/);
+  const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : text);
   const rawList = Array.isArray(parsed) ? parsed : (parsed?.assignments || []);
 
   // Merge & deduplicate by staff name (case-insensitive)
@@ -584,6 +583,9 @@ export const readIdFromImageWithAI = async (dataUrl, fieldType = 'battery', cust
     API_KEY = await syncGeminiApiKeyFromSupabase();
   }
   const keysToTry = Array.from(new Set([API_KEY, DEFAULT_SCAN_API_KEY].filter(Boolean)));
+  if (keysToTry.length === 0) {
+    throw new Error('Gemini API key is not configured. Add VITE_GEMINI_API_KEY or VITE_SCAN_API_KEY to your .env / deployment settings.');
+  }
 
   const match = String(dataUrl || '').match(/^data:([^;]+);base64,(.+)$/);
   if (!match) {

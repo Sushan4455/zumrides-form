@@ -239,6 +239,20 @@ export default function QrScannerModal({
     }
   };
 
+  const scanFileForCode = async (file) => {
+    const fileScanner = new Html5Qrcode(`${regionId}-file`, {
+      formatsToSupport: ALL_FORMATS,
+      useBarCodeDetectorIfSupported: true,
+      verbose: false
+    });
+    try {
+      const text = await fileScanner.scanFile(file, false);
+      return text;
+    } finally {
+      try { fileScanner.clear(); } catch { /* ignore */ }
+    }
+  };
+
   const handleFile = async (e) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -251,26 +265,32 @@ export default function QrScannerModal({
         const dataUrl = await fileToResizedDataUrl(file);
         const id = await readIdFromImageWithAI(dataUrl, fieldType);
         await finish(id, id);
-      } catch (err) {
-        setStatus('scanning');
-        setErrorMsg(err?.message || 'Could not read ID from that photo. Try again closer.');
+      } catch (aiErr) {
+        try {
+          const text = await scanFileForCode(file);
+          await finish(extractIdFromScan(text), text);
+        } catch {
+          setStatus('scanning');
+          setErrorMsg(aiErr?.message || 'Could not read ID from that photo. Try again closer.');
+        }
       }
       return;
     }
 
     await stopAll();
+    setStatus('reading');
     try {
-      const fileScanner = new Html5Qrcode(`${regionId}-file`, {
-        formatsToSupport: ALL_FORMATS,
-        useBarCodeDetectorIfSupported: true,
-        verbose: false
-      });
-      const text = await fileScanner.scanFile(file, false);
-      try { fileScanner.clear(); } catch { /* ignore */ }
+      const text = await scanFileForCode(file);
       await finish(extractIdFromScan(text), text);
     } catch {
-      setStatus('error');
-      setErrorMsg('No QR code or barcode found in that photo. Switch to "Label ID" mode to read printed text like BAT-119.');
+      try {
+        const dataUrl = await fileToResizedDataUrl(file);
+        const id = await readIdFromImageWithAI(dataUrl, fieldType);
+        await finish(id, id);
+      } catch (aiErr) {
+        setStatus('error');
+        setErrorMsg(aiErr?.message || 'No QR code or readable ID found in that photo.');
+      }
     }
   };
 
