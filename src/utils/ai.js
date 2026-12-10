@@ -595,15 +595,15 @@ export const readIdFromImageWithAI = async (dataUrl, fieldType = 'battery', cust
   const targetDesc =
     fieldType === 'cycle'
       ? 'Cycle ID (such as a number like "249", "101", or code like "CYC-100")'
-      : 'Battery ID printed on the sticker (such as "BAT-119", "BAT-25", "B-12", etc.)';
+      : 'Battery ID written or printed on the battery/sticker (such as "BAT-119", "BAT-25", "B-12", "119", etc.)';
 
   const prompt = `
-Look at this photo of a sticker/label and read the printed ${targetDesc}.
+Look at this photo and read the ${targetDesc} that is written (handwritten/marker) or printed on the sticker/surface.
 Important:
-- Read the human-readable printed ID text next to or on the sticker (for example: BAT-119).
-- If multiple stickers are visible, return ONLY the main/closest centered one.
-- Ignore small factory/manufacturer serial numbers or fine print.
-- Respond ONLY with the clean ID string (for example: BAT-119). No quotes, no explanation. If none is visible, respond with NONE.
+- Read ONLY the human-readable written or printed ID text (for example: ${fieldType === 'cycle' ? '249' : 'BAT-119'}).
+- Do NOT decode or return any QR code, barcode, or small factory/manufacturer serial numbers or fine print.
+- If multiple labels are visible, return ONLY the main/closest centered one.
+- Respond ONLY with the clean ID string. No quotes, no explanation. If none is visible, respond with NONE.
 `;
 
   let text = '';

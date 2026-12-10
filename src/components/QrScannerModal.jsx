@@ -3,8 +3,8 @@ import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { X, ImagePlus, Loader2, Camera, RefreshCw, QrCode, Type } from 'lucide-react';
 import { readIdFromImageWithAI } from '../utils/ai';
 
-// Every format html5-qrcode can read: QR, Data Matrix, Aztec, PDF417 and 1D barcodes (Code 128/39/93, EAN, UPC, ITF, Codabar...)
-const ALL_FORMATS = Object.values(Html5QrcodeSupportedFormats).filter(v => typeof v === 'number');
+// Restrict to QR codes so 1D barcode detectors don't false-positive with random numbers on camera frames
+const QR_FORMATS = [Html5QrcodeSupportedFormats.QR_CODE];
 
 // Turns a scanned value into a clean ID.
 // Battery stickers often encode a URL or JSON instead of the plain number.
@@ -34,8 +34,8 @@ export function extractIdFromScan(raw) {
     } catch { /* not a URL */ }
   }
 
-  // "Battery: 25" / "Battery No# 25" (plain codes like "BAT-25" are kept as-is)
-  const labelled = text.match(/^(?:battery|bat|cycle|serial|sn|id)\s*(?:no\.?|number)?\s*[:=#]\s*([A-Za-z0-9-]+)\s*$/i);
+  // "Battery: 25" / "Battery No# 25" / "Scan Cycle 249"
+  const labelled = text.match(/(?:battery|bat|cycle|cyc|serial|sn|id)\s*(?:no\.?|number)?\s*[:=#-]?\s*([A-Za-z0-9-]+)/i);
   if (labelled) return labelled[1];
 
   return text;
@@ -165,7 +165,7 @@ export default function QrScannerModal({
       // QR / Barcode auto-scan mode
       try {
         const scanner = new Html5Qrcode(regionId, {
-          formatsToSupport: ALL_FORMATS,
+          formatsToSupport: QR_FORMATS,
           useBarCodeDetectorIfSupported: true,
           verbose: false
         });
@@ -241,7 +241,7 @@ export default function QrScannerModal({
 
   const scanFileForCode = async (file) => {
     const fileScanner = new Html5Qrcode(`${regionId}-file`, {
-      formatsToSupport: ALL_FORMATS,
+      formatsToSupport: QR_FORMATS,
       useBarCodeDetectorIfSupported: true,
       verbose: false
     });
@@ -266,13 +266,8 @@ export default function QrScannerModal({
         const id = await readIdFromImageWithAI(dataUrl, fieldType);
         await finish(id, id);
       } catch (aiErr) {
-        try {
-          const text = await scanFileForCode(file);
-          await finish(extractIdFromScan(text), text);
-        } catch {
-          setStatus('scanning');
-          setErrorMsg(aiErr?.message || 'Could not read ID from that photo. Try again closer.');
-        }
+        setStatus('scanning');
+        setErrorMsg(aiErr?.message || 'Could not read written/printed ID from that photo. Try again closer.');
       }
       return;
     }
@@ -322,7 +317,7 @@ export default function QrScannerModal({
               scanMode === 'label' ? 'bg-white text-gray-900 shadow-2xs' : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <Type size={14} /> Battery / Label ID
+            <Type size={14} /> Written / Label ID
           </button>
           <button
             type="button"
