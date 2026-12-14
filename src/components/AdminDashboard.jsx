@@ -33,7 +33,7 @@ const INITIAL_DATA = {
   battery_tests: []
 };
 
-export default function AdminDashboard() {
+export default function AdminDashboard({ onExitAdmin }) {
   const [password, setPassword] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [data, setData] = useState(INITIAL_DATA);
@@ -2255,6 +2255,13 @@ export default function AdminDashboard() {
               {loading ? 'Signing in...' : 'Continue'}
             </button>
           </form>
+          <button
+            type="button"
+            onClick={() => { if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
+            className="mt-4 text-xs font-medium text-[#86868B] hover:text-[#1D1D1F] transition"
+          >
+            ← Back to Staff Form
+          </button>
         </div>
       </div>
     );
@@ -2353,6 +2360,15 @@ export default function AdminDashboard() {
             </button>
           </nav>
         </div>
+        <div className="p-3.5 border-t border-black/[0.06]">
+          <button
+            type="button"
+            onClick={() => { setIsMobileMenuOpen(false); if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
+            className="flex items-center gap-2.5 px-3 py-2.5 text-[13px] rounded-xl w-full text-left text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.04] font-medium transition-all"
+          >
+            <Home size={16} strokeWidth={1.8} /> Staff Form
+          </button>
+        </div>
       </div>
 
       {/* Desktop Sidebar (macOS Sonoma / Sequoia Translucent Sidebar) */}
@@ -2420,6 +2436,15 @@ export default function AdminDashboard() {
               <Wrench size={16} strokeWidth={1.8} /> Repaired & Issues
             </button>
           </nav>
+        </div>
+        <div className="p-3.5 border-t border-black/[0.05]">
+          <button
+            type="button"
+            onClick={() => { if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
+            className="flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.04] font-medium transition-all"
+          >
+            <Home size={16} strokeWidth={1.8} /> Staff Form
+          </button>
         </div>
       </div>
 

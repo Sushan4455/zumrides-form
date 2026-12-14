@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound } from "lucide-react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
@@ -17,6 +17,16 @@ import {
 import { GEMINI_KEY_SETTING_PREFIX } from "./utils/ai";
 
 function App() {
+  const [isAdminView, setIsAdminView] = useState(() => window.location.pathname === '/admin');
+  const [installPromptEvent, setInstallPromptEvent] = useState(null);
+  const [showIosInstallHint, setShowIosInstallHint] = useState(false);
+  const isIosBrowser = useMemo(() => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+    return isIos && !isStandalone;
+  }, []);
   const [selectedTask, setSelectedTask] = useState(() => localStorage.getItem('zum_selectedTask') || null);
   const [staffName, setStaffName] = useState(() => localStorage.getItem('zum_staffName') || '');
   const [nameError, setNameError] = useState(false);
@@ -29,15 +39,53 @@ function App() {
   useEffect(() => {
     if (selectedTask) localStorage.setItem('zum_selectedTask', selectedTask);
     else localStorage.removeItem('zum_selectedTask');
-  }, [selectedTask]);
+  }, [selectedTask, isAdminView]);
 
   useEffect(() => {
     if (staffName) localStorage.setItem('zum_staffName', staffName);
   }, [staffName]);
 
   useEffect(() => {
+    const onPopState = () => setIsAdminView(window.location.pathname === '/admin');
+    const onBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+    };
+  }, []);
+
+  const openAdmin = () => {
+    setSelectedTask(null);
+    setIsAdminView(true);
+    if (window.location.pathname !== '/admin') {
+      window.history.pushState({}, '', '/admin');
+    }
+  };
+
+  const closeAdmin = () => {
+    setIsAdminView(false);
+    if (window.location.pathname === '/admin') {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
+  const handleInstallApp = async () => {
+    if (!installPromptEvent) return;
+    installPromptEvent.prompt();
+    try {
+      await installPromptEvent.userChoice;
+    } catch {}
+    setInstallPromptEvent(null);
+  };
+
+  useEffect(() => {
     // Only fetch for non-admin to avoid double fetching since AdminDashboard handles itself
-    if (window.location.pathname !== '/admin' && !selectedTask) {
+    if (!isAdminView && !selectedTask) {
       const fetchPostponementsAndKeys = async () => {
         const todayKey = getLocalDateKey();
         try {
@@ -81,7 +129,7 @@ function App() {
 
       fetchPostponementsAndKeys();
     }
-  }, [selectedTask]);
+  }, [selectedTask, isAdminView]);
 
   const sortedPendingKeyReminders = useMemo(() => {
     const me = (staffName || '').trim().toLowerCase();
@@ -112,8 +160,8 @@ function App() {
     setResolvingKeyId(null);
   };
 
-  if (window.location.pathname === '/admin') {
-      return <AdminDashboard />;
+  if (isAdminView) {
+      return <AdminDashboard onExitAdmin={closeAdmin} />;
   }
 
   if (selectedTask && (staffName || selectedTask === 'home_cycle')) {
@@ -302,6 +350,30 @@ function App() {
             )}
 
           </div>
+
+          <div className="pt-2 flex items-center justify-center gap-4 text-xs text-gray-400">
+            <button
+              type="button"
+              onClick={openAdmin}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-gray-200/70 hover:text-gray-700 transition font-medium"
+            >
+              <ShieldCheck size={14} /> Admin Console
+            </button>
+            {(installPromptEvent || isIosBrowser) && (
+              <button
+                type="button"
+                onClick={installPromptEvent ? handleInstallApp : () => setShowIosInstallHint(v => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gray-200/80 text-gray-700 hover:bg-gray-300/80 transition font-medium"
+              >
+                <Download size={14} /> Install App
+              </button>
+            )}
+          </div>
+          {showIosInstallHint && (
+            <div className="rounded-xl bg-gray-100 border border-gray-200 px-3.5 py-2.5 text-xs text-gray-700 text-center">
+              On iPhone/iPad: tap the <strong>Share</strong> button in Safari, then tap <strong>Add to Home Screen</strong>.
+            </div>
+          )}
         </div>
       </section>
     </main>
