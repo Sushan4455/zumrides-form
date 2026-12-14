@@ -414,51 +414,36 @@ function App() {
           )}
 
           {sortedPendingKeyReminders.length > 0 && (
-            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4">
-              <div className="flex items-start gap-2.5 mb-3">
-                <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <BellRing size={16} />
+            <div className="rounded-2xl bg-white border border-gray-200/80 p-3.5">
+              <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                  <KeyRound size={13} className="text-gray-400" />
+                  <span>Check Key Place</span>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-amber-950">Check Key Place</h2>
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-200/80 text-amber-950">
-                      {sortedPendingKeyReminders.length} pending
-                    </span>
-                  </div>
-                  <p className="text-xs text-amber-800 mt-0.5">
-                    Cycle key was taken on a previous day. Please check the key place and confirm once placed.
-                  </p>
-                </div>
+                <span className="text-[11px] font-medium text-gray-400">
+                  {sortedPendingKeyReminders.length} pending
+                </span>
               </div>
 
               <div className="flex flex-col gap-2">
                 {sortedPendingKeyReminders.map((rem) => {
                   const remKey = `${rem.dateKey}::${rem.rawType}`;
-                  const isMine = (staffName || '').trim().toLowerCase() === rem.staffName.toLowerCase();
                   return (
-                    <div key={remKey} className="bg-white rounded-xl p-3 border border-amber-200/80 flex items-center justify-between gap-3">
+                    <div key={remKey} className="bg-gray-50 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <KeyRound size={13} className="text-amber-600 shrink-0" />
-                          <span className="text-sm font-semibold text-gray-900">Cycle #{rem.cycleId}</span>
-                          {isMine && (
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-900">
-                              Your key
-                            </span>
-                          )}
+                        <div className="text-sm font-medium text-gray-900 truncate">
+                          Cycle #{rem.cycleId}
                         </div>
-                        <p className="text-xs text-gray-500 mt-0.5 truncate">
-                          {rem.staffName} • {formatDateKeyLabel(rem.dateKey)}
+                        <p className="text-xs text-gray-400 truncate">
+                          {formatDateKeyLabel(rem.dateKey)}
                         </p>
                       </div>
                       <button
                         type="button"
                         disabled={resolvingKeyId === remKey}
                         onClick={() => handleMarkKeyPlaced(rem)}
-                        className="shrink-0 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition active:scale-95 disabled:opacity-50 flex items-center gap-1"
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-medium transition active:scale-95 disabled:opacity-50"
                       >
-                        <CheckCircle2 size={14} />
                         {resolvingKeyId === remKey ? 'Saving...' : 'Key Placed'}
                       </button>
                     </div>
