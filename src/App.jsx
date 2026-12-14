@@ -133,12 +133,10 @@ function App() {
 
   const sortedPendingKeyReminders = useMemo(() => {
     const me = (staffName || '').trim().toLowerCase();
-    return [...pendingKeyReminders].sort((a, b) => {
-      const aMine = me && a.staffName.toLowerCase() === me ? 0 : 1;
-      const bMine = me && b.staffName.toLowerCase() === me ? 0 : 1;
-      if (aMine !== bMine) return aMine - bMine;
-      return a.dateKey < b.dateKey ? 1 : -1;
-    });
+    if (!me) return [];
+    return pendingKeyReminders
+      .filter(r => (r.staffName || '').trim().toLowerCase() === me)
+      .sort((a, b) => (a.dateKey < b.dateKey ? 1 : -1));
   }, [pendingKeyReminders, staffName]);
 
   const handleMarkKeyPlaced = async (reminder) => {
