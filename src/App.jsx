@@ -373,41 +373,21 @@ function App() {
           </div>
 
           {visibleAdminNotices.length > 0 && (
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2">
               {visibleAdminNotices.map((notice) => (
-                <div key={`${notice.dateKey}::${notice.rawType}`} className="rounded-2xl bg-gray-900 text-white p-4 shadow-sm">
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="flex items-start gap-2.5 min-w-0">
-                      <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
-                        {notice.category === 'key_place' ? <KeyRound size={16} /> : <BellRing size={16} />}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
-                          {notice.category === 'key_place' ? 'Key Place Reminder' : 'Home Cycle Update'}
-                        </div>
-                        <p className="text-sm font-medium text-white mt-0.5">{notice.message}</p>
-                      </div>
+                <div key={`${notice.dateKey}::${notice.rawType}`} className="rounded-2xl bg-white border border-gray-200/80 px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="mt-0.5 text-gray-500 shrink-0">
+                      {notice.category === 'key_place' ? <KeyRound size={15} /> : <BellRing size={15} />}
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => playNotificationSound()}
-                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
-                        title="Play sound"
-                      >
-                        <Volume2 size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDismissAdminNotice(notice)}
-                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
-                        title="Dismiss"
-                      >
-                        <X size={14} />
-                      </button>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-gray-400">
+                        {notice.category === 'key_place' ? 'Key Place' : 'Home Cycle'}
+                      </div>
+                      <p className="text-sm font-medium text-gray-900 leading-snug">{notice.message}</p>
                     </div>
                   </div>
-                  <div className="mt-3 flex gap-2">
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {notice.category === 'home_cycle' && (
                       <button
                         type="button"
@@ -415,15 +395,15 @@ function App() {
                           handleDismissAdminNotice(notice);
                           setSelectedTask('home_cycle');
                         }}
-                        className="flex-1 py-2 px-3 rounded-xl bg-white text-gray-900 text-xs font-semibold hover:bg-gray-100 transition"
+                        className="px-3 py-1.5 rounded-xl bg-gray-900 text-white text-xs font-medium hover:bg-black transition"
                       >
-                        Open Home Cycle
+                        Open
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => handleDismissAdminNotice(notice)}
-                      className="py-2 px-3 rounded-xl bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition"
+                      className="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-600 text-xs font-medium hover:bg-gray-200 transition"
                     >
                       Done
                     </button>
