@@ -1,0 +1,17 @@
+// Google Apps Script web apps do not expose their response to a browser when
+// called with no-cors. Awaiting fetch still makes the browser finish sending
+// the request before the form is reported as saved.
+export const SHEETS_FORM_URL = import.meta.env.VITE_SHEETS_FORM_URL ||
+  'https://script.google.com/macros/s/AKfycbwkczy9TswS6OOXiPZr2K13_uPGCU8OTz32oWC5knGHsb2tEykcGYjCYAmENbxQqtu0/exec';
+
+export const SHEETS_MAINTENANCE_URL = import.meta.env.VITE_SHEETS_MAINTENANCE_URL ||
+  'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
+
+export const SHEETS_BATTERY_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY_TEST_URL ||
+  'https://script.google.com/macros/s/AKfycbx-YotEtl1_mprMd4smqhHnxV_iBHlegHIvdtvgajVZU1nv290OtaSsKbu76XxSx_Yc4w/exec';
+
+export async function saveToSheet(payload, url = SHEETS_FORM_URL) {
+  const formData = new FormData();
+  formData.append('data', JSON.stringify(payload));
+  await fetch(url, { method: 'POST', mode: 'no-cors', body: formData });
+}

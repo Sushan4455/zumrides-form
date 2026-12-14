@@ -1787,8 +1787,11 @@ export default function AdminDashboard({ onExitAdmin }) {
     if (!window.confirm(`Are you sure you want to delete this record from ${table}? This cannot be undone.`)) return;
     
     try {
-      const { error } = await supabase.from(table).delete().eq('id', id);
+      const { data: deletedRows, error } = await supabase.from(table).delete().eq('id', id).select('id');
       if (error) throw error;
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error('Record was not deleted in database (check Supabase RLS delete policy).');
+      }
       
       alert('Record deleted successfully!');
       setGlobalData(prev => prev.filter(item => !(item.source === table && item.id === id)));

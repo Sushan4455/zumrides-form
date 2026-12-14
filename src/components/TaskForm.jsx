@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2, ScanLine } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { saveToSheet, SHEETS_BATTERY_TEST_URL, SHEETS_FORM_URL, SHEETS_MAINTENANCE_URL } from '../utils/persistence';
 import QrScannerModal from './QrScannerModal';
 import {
   getCurrentShiftWindow,
@@ -70,8 +71,32 @@ const SwapTimer = ({ startTime, isFinished, onReadyStateChange }) => {
     </div>
   );
 };
+const getEmptyCycleRow = (taskType) => {
+  if (taskType === 'battery_swap' || taskType === 'home_battery_swap') {
+    return { id: Date.now(), cycleId: '', inBatteryId: '', outBatteryId: '', inPercentage: '', inTime: null, inTimestamp: null, outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' };
+  }
+  if (taskType === 'home_cycle') {
+    return { id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' };
+  }
+  if (taskType === 'battery_test') {
+    return { id: Date.now(), batteryId: '', actualBatteryPercentage: '', actualVoltage: '', status: 'rest office', startTime: '', endTime: '', beforeBatteryPercentage: '', beforeVoltage: '', odometer: '', notes: '' };
+  }
+  return { id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' };
+};
+
+const loadDraftCycles = (taskType) => {
+  try {
+    const saved = localStorage.getItem(`zum_draft_${taskType}`);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {}
+  return [getEmptyCycleRow(taskType)];
+};
+
 export default function TaskForm({ taskType, staffName, onBack }) {
-  const [cycles, setCycles] = useState([{ id: Date.now(), cycleId: '', inBatteryId: '', outBatteryId: '', inPercentage: '', inTime: null, inTimestamp: null, outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+  const [cycles, setCycles] = useState(() => loadDraftCycles(taskType));
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSwapReady, setIsSwapReady] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -98,28 +123,22 @@ export default function TaskForm({ taskType, staffName, onBack }) {
   // QR / barcode scanner target: { cycleRowId, field, title }
   const [scanTarget, setScanTarget] = useState(null);
 
-  useEffect(() => {
-    const saved = localStorage.getItem(`zum_draft_${taskType}`);
-    if (saved) {
-      try {
-        setCycles(JSON.parse(saved));
-        return;
-      } catch(e) {}
-    }
+  const loadedTaskTypeRef = useRef(taskType);
 
-    if (taskType === 'battery_swap' || taskType === 'home_battery_swap') {
-      setCycles([{ id: Date.now(), cycleId: '', inBatteryId: '', outBatteryId: '', inPercentage: '', inTime: null, inTimestamp: null, outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
-    } else if (taskType === 'home_cycle') {
-      setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
-    } else if (taskType === 'battery_test') {
-      setCycles([{ id: Date.now(), batteryId: '', actualBatteryPercentage: '', actualVoltage: '', status: 'rest office', startTime: '', endTime: '', beforeBatteryPercentage: '', beforeVoltage: '', odometer: '', notes: '' }]);
-    } else {
-      setCycles([{ id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
-    }
+  useEffect(() => {
+    loadedTaskTypeRef.current = taskType;
+    setCycles(loadDraftCycles(taskType));
   }, [taskType]);
 
   useEffect(() => {
-    localStorage.setItem(`zum_draft_${taskType}`, JSON.stringify(cycles));
+    if (loadedTaskTypeRef.current !== taskType) return;
+    try {
+      if (cycles.length === 0) {
+        localStorage.removeItem(`zum_draft_${taskType}`);
+      } else {
+        localStorage.setItem(`zum_draft_${taskType}`, JSON.stringify(cycles));
+      }
+    } catch {}
   }, [cycles, taskType]);
 
   useEffect(() => {
@@ -491,15 +510,12 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           out_percentage: c.outPercentage || null,
           out_time: outTimeStr
       }];
-      const url = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-      const payload = { batterySwaps: batterySwapsToInsert };
-      
-      await fetch(url, {
-        method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      await Promise.all([
+        supabase.from('battery_swaps').insert(batterySwapsToInsert).then(({ error }) => {
+          if (error) throw error;
+        }),
+        saveToSheet({ batterySwaps: batterySwapsToInsert }, SHEETS_MAINTENANCE_URL)
+      ]);
       setSaveMsg('✅ Battery Swap Saved!');
       setTimeout(() => {
         setCycles([{ id: Date.now(), cycleId: c.cycleId, inBatteryId: '', inPercentage: '', inTime: null, inTimestamp: null, outBatteryId: '', outPercentage: '', outTime: null, condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
@@ -562,24 +578,12 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       }));
 
       try {
-        const saveToSupabase = async () => {
-          try {
-            const { error } = await supabase.from('tasks').insert(tasksToInsert);
-            if (error) console.error('Supabase tasks err:', error);
-          } catch (sbErr) {
-            console.error('Supabase exception:', sbErr);
-          }
-        };
-        saveToSupabase();
-
-        setSaveMsg(`✅ ${selected.length} Routine Checkup${selected.length > 1 ? 's' : ''} submitted successfully!`);
-        localStorage.removeItem(`zum_routine_items_${staffName}`);
-        setTimeout(() => onBack(), 1200);
-
-        const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwkczy9TswS6OOXiPZr2K13_uPGCU8OTz32oWC5knGHsb2tEykcGYjCYAmENbxQqtu0/exec';
-        const formData = new FormData();
-        formData.append('data', JSON.stringify(sheetsRecords));
-        fetch(SCRIPT_URL, { method: 'POST', mode: 'no-cors', body: formData }).catch(() => {});
+        await Promise.all([
+          supabase.from('tasks').insert(tasksToInsert).then(({ error }) => {
+            if (error) throw error;
+          }),
+          saveToSheet(sheetsRecords, SHEETS_FORM_URL)
+        ]);
 
         const brokenCycles = sheetsRecords.filter(r => r.condition === 'issue').map(r => ({
           ...r,
@@ -588,11 +592,12 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           fixDescription: r.issue
         }));
         if (brokenCycles.length > 0) {
-          const MAINTENANCE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-          const issueFormData = new FormData();
-          issueFormData.append('data', JSON.stringify(brokenCycles));
-          fetch(MAINTENANCE_SCRIPT_URL, { method: 'POST', mode: 'no-cors', body: issueFormData }).catch(() => {});
+          await saveToSheet(brokenCycles, SHEETS_MAINTENANCE_URL);
         }
+
+        setSaveMsg(`✅ ${selected.length} Routine Checkup${selected.length > 1 ? 's' : ''} submitted successfully!`);
+        localStorage.removeItem(`zum_routine_items_${staffName}`);
+        setTimeout(() => onBack(), 1200);
       } catch (err) {
         setSaveError('Error submitting: ' + err.message);
       } finally {
@@ -737,33 +742,33 @@ export default function TaskForm({ taskType, staffName, onBack }) {
     })).filter(r => r.cycleId);
 
     try {
-      // Step 1: Save to Supabase (Best effort, fire and forget)
+      // Save to Supabase and Sheets as one submission. The form only shows
+      // success after both destinations have accepted the request.
       const saveToSupabase = async () => {
-        try {
-          if (tasksToInsert.length > 0) {
-            const { error } = await supabase.from('tasks').insert(tasksToInsert);
-            if (error) console.error('Supabase tasks err:', error);
+        if (tasksToInsert.length > 0) {
+          const { error } = await supabase.from('tasks').insert(tasksToInsert);
+          if (error) throw error;
+        }
+        if (maintToInsert.length > 0) {
+          const { error } = await supabase.from('maintenance').insert(maintToInsert);
+          if (error) throw error;
+        }
+        if (batterySwapsToInsert.length > 0) {
+          const { error } = await supabase.from('battery_swaps').insert(batterySwapsToInsert);
+          if (error) throw error;
+        }
+        if (homeCyclesToInsert.length > 0) {
+          const { error } = await supabase.from('home_cycles').insert(homeCyclesToInsert);
+          if (error) {
+            // Graceful fallback if optional key_status column hasn't been added to home_cycles yet
+            const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id, old_battery_id }) => ({
+              manual_name,
+              home_cycle_id,
+              old_battery_id
+            }));
+            const { error: fallbackErr } = await supabase.from('home_cycles').insert(fallbackRows);
+            if (fallbackErr) throw fallbackErr;
           }
-          if (maintToInsert.length > 0) {
-            const { error } = await supabase.from('maintenance').insert(maintToInsert);
-            if (error) console.error('Supabase maint err:', error);
-          }
-          if (batterySwapsToInsert.length > 0) {
-            const { error } = await supabase.from('battery_swaps').insert(batterySwapsToInsert);
-            if (error) console.error('Supabase swaps err:', error);
-          }
-          if (homeCyclesToInsert.length > 0) {
-            const { error } = await supabase.from('home_cycles').insert(homeCyclesToInsert);
-            if (error) {
-              // Graceful fallback if optional key_status column hasn't been added to home_cycles yet
-              const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id, old_battery_id }) => ({
-                manual_name,
-                home_cycle_id,
-                old_battery_id
-              }));
-              const { error: fallbackErr } = await supabase.from('home_cycles').insert(fallbackRows);
-              if (fallbackErr) console.error('Supabase home_cycles err:', fallbackErr);
-            }
 
             // Sync tomorrow's Check Key Place reminders via schedule_overrides
             const todayKey = getLocalDateKey();
@@ -809,52 +814,36 @@ export default function TaskForm({ taskType, staffName, onBack }) {
               }
             }
           }
-          if (batteryTestsToInsert.length > 0) {
-            const { error } = await supabase.from('battery_tests').insert(batteryTestsToInsert);
-            if (error) console.error('Supabase battery_tests err:', error);
-          }
-        } catch (sbErr) {
-          console.error('Supabase exception:', sbErr);
-        }
-
-        if (homeCyclesToInsert.length > 0) {
-          const MAINTENANCE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-          fetch(MAINTENANCE_SCRIPT_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ homeCycles: homeCyclesToInsert })
-          }).catch(() => {});
-        }
-
-        if (batterySwapsToInsert.length > 0) {
-          const MAINTENANCE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-          fetch(MAINTENANCE_SCRIPT_URL, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ batterySwaps: batterySwapsToInsert })
-          }).catch(() => {});
-        }
-
         if (batteryTestsToInsert.length > 0) {
-          // Web App URL from Battery_rested_charging_check_task sheet
-          const BATTERY_TEST_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx-YotEtl1_mprMd4smqhHnxV_iBHlegHIvdtvgajVZU1nv290OtaSsKbu76XxSx_Yc4w/exec';
-          
-          if (BATTERY_TEST_SCRIPT_URL !== 'YOUR_NEW_GOOGLE_APPS_SCRIPT_URL_HERE') {
-            fetch(BATTERY_TEST_SCRIPT_URL, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ batteryTests: batteryTestsToInsert })
-            }).catch(() => {});
-          }
+          const { error } = await supabase.from('battery_tests').insert(batteryTestsToInsert);
+          if (error) throw error;
         }
       };
 
-      saveToSupabase(); // Do not await, let it run in background
+      // Step 2: Wait for Supabase and every relevant sheet write.
+      const sheetWrites = [];
+      if (homeCyclesToInsert.length > 0) sheetWrites.push(saveToSheet({ homeCycles: homeCyclesToInsert }, SHEETS_MAINTENANCE_URL));
+      if (batterySwapsToInsert.length > 0) sheetWrites.push(saveToSheet({ batterySwaps: batterySwapsToInsert }, SHEETS_MAINTENANCE_URL));
+      if (batteryTestsToInsert.length > 0) sheetWrites.push(saveToSheet({ batteryTests: batteryTestsToInsert }, SHEETS_BATTERY_TEST_URL));
+      const payloadRecords = sheetsRecords.map(r => ({
+        ...r,
+        sheetTarget: taskType === 'maintenance' ? 'repaired' : undefined
+      }));
+      sheetWrites.push(saveToSheet(payloadRecords, taskType === 'maintenance' ? SHEETS_MAINTENANCE_URL : SHEETS_FORM_URL));
 
-      // Step 2: Show success immediately — don't wait for Sheets
+      if (taskType !== 'maintenance') {
+        const brokenCycles = sheetsRecords.filter(r => r.condition === 'issue').map(r => ({
+          ...r,
+          sheetTarget: 'issues',
+          reportedIssue: r.issue,
+          status: 'Pending'
+        }));
+        if (brokenCycles.length > 0) sheetWrites.push(saveToSheet(brokenCycles, SHEETS_MAINTENANCE_URL));
+      }
+
+      await Promise.all([saveToSupabase(), ...sheetWrites]);
+
+      // Step 4: Show success only after both storage systems finish.
       if (taskType === 'home_cycle') {
         const hasKeyTaken = homeCyclesToInsert.some(h => h.key_status === 'key_taken');
         const hasKeyPlaced = homeCyclesToInsert.some(h => h.key_status === 'key_placed');
@@ -869,45 +858,14 @@ export default function TaskForm({ taskType, staffName, onBack }) {
         } else {
           setSaveMsg('✅ Saved successfully!');
         }
-        localStorage.removeItem('zum_draft_home_cycle');
-        setCycles([{ id: Date.now(), manualName: '', homeCycleId: '', keyStatus: '', batteryId: '', homeTime: '', inVoltage: '', inPercentage: '', outVoltage: '', outPercentage: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+        try { localStorage.removeItem('zum_draft_home_cycle'); } catch {}
+        setCycles([getEmptyCycleRow('home_cycle')]);
       } else {
         setSaveMsg('✅ Saved successfully!');
-        setCycles([{ id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' }]);
+        try { localStorage.removeItem(`zum_draft_${taskType}`); } catch {}
+        setCycles([getEmptyCycleRow(taskType)]);
       }
       setTimeout(() => onBack(), 1400);
-
-      // Step 3: Send to Google Sheets silently in background (fire and forget)
-      const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwkczy9TswS6OOXiPZr2K13_uPGCU8OTz32oWC5knGHsb2tEykcGYjCYAmENbxQqtu0/exec';
-      const MAINTENANCE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-      
-      const targetUrl = taskType === 'maintenance' ? MAINTENANCE_SCRIPT_URL : SCRIPT_URL;
-      const formData = new FormData();
-      
-      // For maintenance tasks, we need to explicitly set the sheetTarget to 'repaired' to work with the updated Apps Script
-      const payloadRecords = sheetsRecords.map(r => ({
-        ...r,
-        sheetTarget: taskType === 'maintenance' ? 'repaired' : undefined
-      }));
-      formData.append('data', JSON.stringify(payloadRecords));
-      
-      fetch(targetUrl, { method: 'POST', mode: 'no-cors', body: formData }).catch(() => {});
-
-      // Step 4: If this was a checkup task and we found broken cycles, ALSO send them to the Issue sheet!
-      if (taskType !== 'maintenance') {
-        const brokenCycles = sheetsRecords.filter(r => r.condition === 'issue').map(r => ({
-          ...r,
-          sheetTarget: 'issues',
-          reportedIssue: r.issue,
-          status: 'Pending'
-        }));
-
-        if (brokenCycles.length > 0) {
-          const issueFormData = new FormData();
-          issueFormData.append('data', JSON.stringify(brokenCycles));
-          fetch(MAINTENANCE_SCRIPT_URL, { method: 'POST', mode: 'no-cors', body: issueFormData }).catch(() => {});
-        }
-      }
 
     } catch (err) {
       console.error(err);

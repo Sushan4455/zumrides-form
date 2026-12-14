@@ -27,7 +27,7 @@ function App() {
     const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
     return isIos && !isStandalone;
   }, []);
-  const [selectedTask, setSelectedTask] = useState(() => localStorage.getItem('zum_selectedTask') || null);
+  const [selectedTask, setSelectedTask] = useState(null);
   const [staffName, setStaffName] = useState(() => localStorage.getItem('zum_staffName') || '');
   const [nameError, setNameError] = useState(false);
   const [postponements, setPostponements] = useState({ station: [], overall: [], manualStation: {}, manualOverall: {} });
@@ -37,9 +37,8 @@ function App() {
   const [keyNoticeMsg, setKeyNoticeMsg] = useState('');
 
   useEffect(() => {
-    if (selectedTask) localStorage.setItem('zum_selectedTask', selectedTask);
-    else localStorage.removeItem('zum_selectedTask');
-  }, [selectedTask, isAdminView]);
+    try { localStorage.removeItem('zum_selectedTask'); } catch {}
+  }, []);
 
   useEffect(() => {
     if (staffName) localStorage.setItem('zum_staffName', staffName);

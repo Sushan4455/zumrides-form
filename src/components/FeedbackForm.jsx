@@ -1,14 +1,36 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, Check } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { saveToSheet, SHEETS_MAINTENANCE_URL } from '../utils/persistence';
+
+const FEEDBACK_DRAFT_KEY = 'zum_draft_feedback';
+
+const loadFeedbackDraft = () => {
+  try {
+    const raw = localStorage.getItem(FEEDBACK_DRAFT_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return {};
+};
 
 export default function FeedbackForm({ staffName, onBack }) {
-  const [cycleId, setCycleId] = useState('');
-  const [personName, setPersonName] = useState('');
-  const [feedback, setFeedback] = useState('');
+  const [initialDraft] = useState(loadFeedbackDraft);
+  const [cycleId, setCycleId] = useState(initialDraft.cycleId || '');
+  const [personName, setPersonName] = useState(initialDraft.personName || '');
+  const [feedback, setFeedback] = useState(initialDraft.feedback || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
   const [saveError, setSaveError] = useState('');
+
+  useEffect(() => {
+    try {
+      if (cycleId || personName || feedback) {
+        localStorage.setItem(FEEDBACK_DRAFT_KEY, JSON.stringify({ cycleId, personName, feedback }));
+      } else {
+        localStorage.removeItem(FEEDBACK_DRAFT_KEY);
+      }
+    } catch {}
+  }, [cycleId, personName, feedback]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -26,7 +48,6 @@ export default function FeedbackForm({ staffName, onBack }) {
     setSaveMsg('');
     setSaveError('');
     try {
-      // Save to Supabase
       const { error } = await supabase.from('cycle_feedback').insert({
         staff_name: staffName.trim(),
         cycle_id: cleanedCycleId,
@@ -34,27 +55,17 @@ export default function FeedbackForm({ staffName, onBack }) {
         feedback: cleanedFeedback,
       });
       if (error) throw error;
-      
-      // Save to Google Sheets silently in the background
-      const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbydh5t8duV6t8MItonvFJ2nxYtSjyE-PApwKdf-PTaB52NNgtymi-7S4kNf29ao22oF/exec';
-      
-      const payload = {
+
+      await saveToSheet({
         feedback: [{
           staff_name: staffName.trim(),
           cycle_id: cleanedCycleId,
           name: cleanedPersonName,
           feedback: cleanedFeedback
         }]
-      };
-      
-      const formData = new FormData();
-      formData.append('data', JSON.stringify(payload));
-      fetch(SCRIPT_URL, {
-        method: 'POST',
-        mode: 'no-cors',
-        body: formData
-      }).catch(console.error);
+      }, SHEETS_MAINTENANCE_URL);
 
+      try { localStorage.removeItem(FEEDBACK_DRAFT_KEY); } catch {}
       setCycleId('');
       setPersonName('');
       setFeedback('');
