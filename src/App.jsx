@@ -164,6 +164,41 @@ function App() {
   }, [staffName, isAdminView, pushStatus]);
 
   useEffect(() => {
+    if (isAdminView || pushStatus !== 'prompt') return undefined;
+    try {
+      if (localStorage.getItem('zum_push_prompted') === '1') return undefined;
+    } catch {}
+
+    let prompted = false;
+    const askOnce = () => {
+      if (prompted) return;
+      prompted = true;
+      try { localStorage.setItem('zum_push_prompted', '1'); } catch {}
+      syncPushSubscription(staffName, true);
+    };
+
+    // Try immediately on open (works on Android/Desktop Chrome); fall back to first tap (required on iOS Safari)
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission()
+        .then((perm) => {
+          prompted = true;
+          try { localStorage.setItem('zum_push_prompted', '1'); } catch {}
+          if (perm === 'granted') {
+            syncPushSubscription(staffName, false);
+          } else {
+            setPushStatus(perm === 'denied' ? 'denied' : 'prompt');
+          }
+        })
+        .catch(() => {});
+    }
+
+    window.addEventListener('pointerdown', askOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', askOnce);
+    };
+  }, [isAdminView, pushStatus]);
+
+  useEffect(() => {
     const unlock = () => unlockNotificationAudio();
     window.addEventListener('pointerdown', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
