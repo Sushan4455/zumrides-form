@@ -15,7 +15,10 @@ import {
   removeLocalKeyReminderByKey,
   parseAdminNotifyRow,
   playNotificationSound,
-  unlockNotificationAudio
+  unlockNotificationAudio,
+  PUSH_SUB_PREFIX,
+  buildPushSubType,
+  urlBase64ToUint8Array
 } from "./utils";
 import { GEMINI_KEY_SETTING_PREFIX } from "./utils/ai";
 
@@ -39,6 +42,12 @@ function App() {
   const [resolvingKeyId, setResolvingKeyId] = useState(null);
   const [keyNoticeMsg, setKeyNoticeMsg] = useState('');
   const [adminNotices, setAdminNotices] = useState([]);
+  const [pushStatus, setPushStatus] = useState(() => {
+    if (typeof window === 'undefined' || !('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+      return 'unsupported';
+    }
+    return Notification.permission === 'granted' ? 'granted' : Notification.permission === 'denied' ? 'denied' : 'prompt';
+  });
   const [dismissedNoticeIds, setDismissedNoticeIds] = useState(() => {
     try {
       const raw = localStorage.getItem('zum_dismissed_admin_notices');
@@ -94,6 +103,65 @@ function App() {
     } catch {}
     setInstallPromptEvent(null);
   };
+
+  const syncPushSubscription = async (targetName, askPermission = false) => {
+    const vapidKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY || '').trim();
+    if (!vapidKey || !('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
+      return;
+    }
+    try {
+      if (askPermission) {
+        setPushStatus('subscribing');
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          setPushStatus(perm === 'denied' ? 'denied' : 'prompt');
+          return;
+        }
+      } else if (Notification.permission !== 'granted') {
+        return;
+      }
+
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey)
+        });
+      }
+      const subJson = sub.toJSON ? sub.toJSON() : JSON.parse(JSON.stringify(sub));
+      if (!subJson?.endpoint) return;
+
+      const cleanStaff = (targetName || 'Staff').trim() || 'Staff';
+      const newType = buildPushSubType(cleanStaff, subJson);
+      const { data: existing } = await supabase
+        .from('schedule_overrides')
+        .select('id, type')
+        .eq('date_key', 'PUSH_SUB');
+      const matchingRows = (existing || []).filter(r => typeof r.type === 'string' && r.type.includes(subJson.endpoint));
+      const alreadyExact = matchingRows.some(r => r.type === newType);
+      if (!alreadyExact) {
+        if (matchingRows.length > 0) {
+          await supabase
+            .from('schedule_overrides')
+            .delete()
+            .in('id', matchingRows.map(r => r.id));
+        }
+        await supabase
+          .from('schedule_overrides')
+          .insert([{ date_key: 'PUSH_SUB', type: newType }]);
+      }
+      setPushStatus('granted');
+    } catch {
+      setPushStatus(Notification.permission === 'granted' ? 'granted' : 'prompt');
+    }
+  };
+
+  useEffect(() => {
+    if (!isAdminView && pushStatus === 'granted') {
+      syncPushSubscription(staffName, false);
+    }
+  }, [staffName, isAdminView, pushStatus]);
 
   useEffect(() => {
     const unlock = () => unlockNotificationAudio();
@@ -492,7 +560,7 @@ function App() {
 
           </div>
 
-          <div className="pt-2 flex items-center justify-center gap-4 text-xs text-gray-400">
+          <div className="pt-2 flex items-center justify-center flex-wrap gap-2.5 text-xs text-gray-400">
             <button
               type="button"
               onClick={openAdmin}
@@ -500,6 +568,21 @@ function App() {
             >
               <ShieldCheck size={14} /> Admin Console
             </button>
+            {pushStatus !== 'unsupported' && pushStatus !== 'denied' && import.meta.env.VITE_VAPID_PUBLIC_KEY && (
+              <button
+                type="button"
+                disabled={pushStatus === 'subscribing'}
+                onClick={() => syncPushSubscription(staffName, true)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition font-medium ${
+                  pushStatus === 'granted'
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                <BellRing size={14} />
+                {pushStatus === 'granted' ? 'Lock-Screen Alerts On' : pushStatus === 'subscribing' ? 'Enabling...' : 'Enable Alerts'}
+              </button>
+            )}
             {(installPromptEvent || isIosBrowser) && (
               <button
                 type="button"

@@ -261,6 +261,24 @@ export function unlockNotificationAudio() {
   } catch {}
 }
 
+export const PUSH_SUB_PREFIX = 'push_sub:';
+
+export function buildPushSubType(staffName, subscription) {
+  const cleanStaff = encodeURIComponent(String(staffName || 'Staff').trim() || 'Staff');
+  return `${PUSH_SUB_PREFIX}${cleanStaff}:${JSON.stringify(subscription)}`;
+}
+
+export function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export function playNotificationSound() {
   try {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {

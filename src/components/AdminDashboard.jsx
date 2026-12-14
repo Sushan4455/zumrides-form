@@ -1828,7 +1828,30 @@ export default function AdminDashboard({ onExitAdmin }) {
         .from('schedule_overrides')
         .insert([{ date_key: getLocalDateKey(), type: typeStr }]);
       if (insErr) throw insErr;
-      setNotifyStatusMsg(`✅ Sent to ${notifyTargetStaff === 'ALL' ? 'All Staff' : notifyTargetStaff}!`);
+
+      let pushNote = '';
+      try {
+        const pushTitle = notifyCategory === 'key_place' ? 'Key Place Reminder' : 'Update Home Cycle';
+        const pushRes = await fetch('/api/send-push', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: pushTitle,
+            body: cleanMsg,
+            category: notifyCategory,
+            targetStaff: notifyTargetStaff || 'ALL',
+            url: '/'
+          })
+        });
+        if (pushRes.ok) {
+          const pushData = await pushRes.json();
+          pushNote = pushData.sent > 0
+            ? ` (Lock-screen push sent to ${pushData.sent} device${pushData.sent > 1 ? 's' : ''})`
+            : ' (No devices subscribed for lock-screen push yet)';
+        }
+      } catch {}
+
+      setNotifyStatusMsg(`✅ Sent to ${notifyTargetStaff === 'ALL' ? 'All Staff' : notifyTargetStaff}!${pushNote}`);
       await loadActiveAdminNotices();
     } catch (err) {
       setNotifyStatusMsg('❌ Failed to send: ' + (err?.message || 'Unknown error'));
