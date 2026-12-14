@@ -4,11 +4,11 @@ import {
   Database, Wand2, Loader2, Eye, Trash2, Edit3, AlertTriangle, X, Filter, 
   Wrench, Menu, Bold, Italic, Underline, Type, List, ListOrdered, 
   AlignLeft, AlignCenter, AlignRight, Image as ImageIcon, RotateCcw, 
-  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera 
+  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
-import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel } from '../utils';
+import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX } from '../utils';
 import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
@@ -113,6 +113,15 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [assignDateKey, setAssignDateKey] = useState(() => getLocalDateKey());
   const [showPageScanner, setShowPageScanner] = useState(false);
   const [isLoadingAssignments, setIsLoadingAssignments] = useState(false);
+
+  // Admin -> Staff Notifications (Home Cycle / Key Place)
+  const [showNotifyModal, setShowNotifyModal] = useState(false);
+  const [notifyCategory, setNotifyCategory] = useState('home_cycle');
+  const [notifyTargetStaff, setNotifyTargetStaff] = useState('ALL');
+  const [notifyMessage, setNotifyMessage] = useState('Please update your Home Cycle form now.');
+  const [activeAdminNotices, setActiveAdminNotices] = useState([]);
+  const [sendingNotify, setSendingNotify] = useState(false);
+  const [notifyStatusMsg, setNotifyStatusMsg] = useState('');
   const [recentAssignmentDates, setRecentAssignmentDates] = useState([]);
   const [currentAssignments, setCurrentAssignments] = useState(() => {
     return getStoredAssignments(getLocalDateKey());
@@ -1783,6 +1792,62 @@ export default function AdminDashboard({ onExitAdmin }) {
     fetchDashboardData();
   };
 
+  const loadActiveAdminNotices = async () => {
+    try {
+      const { data, error: fetchErr } = await supabase
+        .from('schedule_overrides')
+        .select('*')
+        .like('type', `${ADMIN_NOTIFY_PREFIX}%`)
+        .order('id', { ascending: false });
+      if (!fetchErr && data) {
+        setActiveAdminNotices(data.map(parseAdminNotifyRow).filter(Boolean));
+      }
+    } catch {}
+  };
+
+  const handleOpenNotifyModal = () => {
+    setNotifyStatusMsg('');
+    setShowNotifyModal(true);
+    loadActiveAdminNotices();
+  };
+
+  const handleSendAdminNotification = async (e) => {
+    if (e) e.preventDefault();
+    const cleanMsg = (notifyMessage || '').trim();
+    if (!cleanMsg || sendingNotify) return;
+    setSendingNotify(true);
+    setNotifyStatusMsg('');
+    try {
+      const typeStr = buildAdminNotifyType({
+        id: Date.now(),
+        category: notifyCategory,
+        targetStaff: notifyTargetStaff || 'ALL',
+        message: cleanMsg
+      });
+      const { error: insErr } = await supabase
+        .from('schedule_overrides')
+        .insert([{ date_key: getLocalDateKey(), type: typeStr }]);
+      if (insErr) throw insErr;
+      setNotifyStatusMsg(`✅ Sent to ${notifyTargetStaff === 'ALL' ? 'All Staff' : notifyTargetStaff}!`);
+      await loadActiveAdminNotices();
+    } catch (err) {
+      setNotifyStatusMsg('❌ Failed to send: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setSendingNotify(false);
+    }
+  };
+
+  const handleDeleteAdminNotification = async (notice) => {
+    try {
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', notice.dateKey)
+        .eq('type', notice.rawType);
+      setActiveAdminNotices(prev => prev.filter(n => !(n.dateKey === notice.dateKey && n.rawType === notice.rawType)));
+    } catch {}
+  };
+
   const handleDeleteRecord = async (table, id) => {
     if (!window.confirm(`Are you sure you want to delete this record from ${table}? This cannot be undone.`)) return;
     
@@ -2469,7 +2534,14 @@ export default function AdminDashboard({ onExitAdmin }) {
                 {activeTab === 'reports' ? 'Daily Operations' : activeTab === 'assign' ? 'Cycle Assignments' : activeTab === 'manage_data' ? 'Master Archive' : activeTab === 'repaired_issues' ? 'Repaired & Issues' : 'Active Issues'}
               </h1>
             </div>
-            <div className="w-7 md:hidden"></div>
+            <button
+              type="button"
+              onClick={handleOpenNotifyModal}
+              className="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition shrink-0"
+              title="Send notification with sound to staff"
+            >
+              <BellRing size={14} /> <span className="hidden sm:inline">Notify Staff</span>
+            </button>
           </div>
           {activeTab === 'reports' && (
             <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center w-full sm:w-auto">
@@ -5395,6 +5467,139 @@ export default function AdminDashboard({ onExitAdmin }) {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Send Staff Notification Modal */}
+      {showNotifyModal && (
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-[28px] w-full max-w-lg p-5 sm:p-6 border border-black/[0.06] max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-black/[0.06]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                  <BellRing size={17} />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-semibold text-[#1D1D1F]">Notify Staff (With Sound)</h3>
+                  <p className="text-[11px] text-[#86868B]">Send live alert for Home Cycle update or Key Place</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNotifyModal(false)}
+                className="p-2 rounded-full text-[#86868B] hover:text-[#1D1D1F] hover:bg-[#F5F5F7] transition"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSendAdminNotification} className="flex flex-col gap-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-[#6E6E73] mb-1.5">Quick Preset</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifyCategory('home_cycle');
+                      setNotifyMessage('Please update your Home Cycle form now.');
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                      notifyCategory === 'home_cycle'
+                        ? 'bg-[#1D1D1F] text-white border-[#1D1D1F]'
+                        : 'bg-[#F5F5F7] text-[#1D1D1F] border-black/[0.06] hover:bg-[#EBEBED]'
+                    }`}
+                  >
+                    <Home size={14} /> Update Home Cycle
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifyCategory('key_place');
+                      setNotifyMessage('Please put the cycle key in the Key Place.');
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                      notifyCategory === 'key_place'
+                        ? 'bg-amber-500 text-white border-amber-500'
+                        : 'bg-[#F5F5F7] text-[#1D1D1F] border-black/[0.06] hover:bg-[#EBEBED]'
+                    }`}
+                  >
+                    <KeyRound size={14} /> Put Key in Key Place
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#6E6E73] mb-1.5">Send To</label>
+                <select
+                  value={notifyTargetStaff}
+                  onChange={(e) => setNotifyTargetStaff(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F5F7] border border-black/[0.06] text-sm font-medium text-[#1D1D1F] outline-none"
+                >
+                  <option value="ALL">All Staff</option>
+                  {Array.from(new Set([
+                    'Kabir', 'Laxman', 'Anish', 'Surya', 'Ram', 'Kiran', 'Dipesh', 'Sandesh', 'Anuj', 'Priyanshu', 'Bishal', 'Kushal', 'Sushan', 'Rajesh', 'Akash',
+                    ...Object.keys(currentAssignments || {})
+                  ])).map(name => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#6E6E73] mb-1.5">Message</label>
+                <textarea
+                  rows={2}
+                  value={notifyMessage}
+                  onChange={(e) => setNotifyMessage(e.target.value)}
+                  placeholder="Type notification message..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F5F7] border border-black/[0.06] text-sm text-[#1D1D1F] outline-none resize-none"
+                />
+              </div>
+
+              {notifyStatusMsg && (
+                <div className="text-xs font-semibold text-center py-2 px-3 rounded-xl bg-[#F5F5F7] text-[#1D1D1F]">
+                  {notifyStatusMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={sendingNotify || !notifyMessage.trim()}
+                className="w-full py-3 rounded-2xl bg-[#1D1D1F] hover:bg-black text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 transition"
+              >
+                {sendingNotify ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                {sendingNotify ? 'Sending...' : 'Send Notification'}
+              </button>
+            </form>
+
+            {activeAdminNotices.length > 0 && (
+              <div className="mt-5 pt-4 border-t border-black/[0.06]">
+                <h4 className="text-xs font-semibold text-[#6E6E73] uppercase tracking-wider mb-2.5">
+                  Active Sent Notifications ({activeAdminNotices.length})
+                </h4>
+                <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
+                  {activeAdminNotices.map((n) => (
+                    <div key={`${n.dateKey}::${n.rawType}`} className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F5F5F7] border border-black/[0.05]">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#1D1D1F] truncate">
+                          {n.targetStaff === 'ALL' ? 'All Staff' : n.targetStaff} · {n.category === 'key_place' ? 'Key Place' : 'Home Cycle'}
+                        </div>
+                        <div className="text-[11px] text-[#6E6E73] truncate">{n.message}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteAdminNotification(n)}
+                        className="p-1.5 rounded-lg text-[#86868B] hover:text-red-600 hover:bg-red-50 transition shrink-0"
+                        title="Clear notification"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

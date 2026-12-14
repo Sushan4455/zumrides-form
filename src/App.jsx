@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download } from "lucide-react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
@@ -12,7 +12,10 @@ import {
   formatDateKeyLabel,
   getLocalKeyReminders,
   saveLocalKeyReminders,
-  removeLocalKeyReminderByKey
+  removeLocalKeyReminderByKey,
+  parseAdminNotifyRow,
+  playNotificationSound,
+  unlockNotificationAudio
 } from "./utils";
 import { GEMINI_KEY_SETTING_PREFIX } from "./utils/ai";
 
@@ -35,6 +38,16 @@ function App() {
   const [pendingKeyReminders, setPendingKeyReminders] = useState([]);
   const [resolvingKeyId, setResolvingKeyId] = useState(null);
   const [keyNoticeMsg, setKeyNoticeMsg] = useState('');
+  const [adminNotices, setAdminNotices] = useState([]);
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState(() => {
+    try {
+      const raw = localStorage.getItem('zum_dismissed_admin_notices');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const chimedNoticeIdsRef = useRef(new Set());
 
   useEffect(() => {
     try { localStorage.removeItem('zum_selectedTask'); } catch {}
@@ -83,6 +96,16 @@ function App() {
   };
 
   useEffect(() => {
+    const unlock = () => unlockNotificationAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(() => {
     // Only fetch for non-admin to avoid double fetching since AdminDashboard handles itself
     if (!isAdminView && !selectedTask) {
       const fetchPostponementsAndKeys = async () => {
@@ -118,6 +141,11 @@ function App() {
             const allKeyReminders = data.map(parseKeyTakenRow).filter(Boolean);
             saveLocalKeyReminders(allKeyReminders);
             setPendingKeyReminders(allKeyReminders.filter(item => isDueForKeyCheck(item.dateKey, todayKey)));
+
+            const parsedNotices = data
+              .map(parseAdminNotifyRow)
+              .filter(n => n && (n.dateKey === todayKey || n.dateKey === 'GLOBAL'));
+            setAdminNotices(parsedNotices);
           }
         } catch (e) {
           console.log('Error fetching postponements:', e);
@@ -127,8 +155,63 @@ function App() {
       };
 
       fetchPostponementsAndKeys();
+      const pollId = setInterval(fetchPostponementsAndKeys, 20000);
+      const channel = supabase
+        .channel('staff-admin-notices')
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'schedule_overrides' },
+          () => { fetchPostponementsAndKeys(); }
+        )
+        .subscribe();
+
+      return () => {
+        clearInterval(pollId);
+        supabase.removeChannel(channel);
+      };
     }
   }, [selectedTask, isAdminView]);
+
+  const visibleAdminNotices = useMemo(() => {
+    const me = (staffName || '').trim().toLowerCase();
+    return adminNotices
+      .filter(n => {
+        if (dismissedNoticeIds.includes(n.id)) return false;
+        const target = (n.targetStaff || 'ALL').trim().toLowerCase();
+        return target === 'all' || (me && target === me);
+      })
+      .sort((a, b) => Number(b.id) - Number(a.id));
+  }, [adminNotices, dismissedNoticeIds, staffName]);
+
+  useEffect(() => {
+    if (visibleAdminNotices.length === 0) return;
+    let hasNew = false;
+    visibleAdminNotices.forEach(n => {
+      if (!chimedNoticeIdsRef.current.has(n.id)) {
+        chimedNoticeIdsRef.current.add(n.id);
+        hasNew = true;
+      }
+    });
+    if (hasNew) {
+      playNotificationSound();
+    }
+  }, [visibleAdminNotices]);
+
+  const handleDismissAdminNotice = async (notice) => {
+    const nextDismissed = Array.from(new Set([...dismissedNoticeIds, notice.id]));
+    setDismissedNoticeIds(nextDismissed);
+    try { localStorage.setItem('zum_dismissed_admin_notices', JSON.stringify(nextDismissed.slice(-50))); } catch {}
+    // If targeted specifically to this staff member, also clear it from Supabase
+    if ((notice.targetStaff || '').trim().toLowerCase() !== 'all') {
+      try {
+        await supabase
+          .from('schedule_overrides')
+          .delete()
+          .eq('date_key', notice.dateKey)
+          .eq('type', notice.rawType);
+      } catch {}
+    }
+  };
 
   const sortedPendingKeyReminders = useMemo(() => {
     const me = (staffName || '').trim().toLowerCase();
@@ -220,6 +303,67 @@ function App() {
             </datalist>
             {nameError && <p className="text-red-500 text-sm mt-2 font-medium">Please select or type your name first!</p>}
           </div>
+
+          {visibleAdminNotices.length > 0 && (
+            <div className="flex flex-col gap-2.5">
+              {visibleAdminNotices.map((notice) => (
+                <div key={`${notice.dateKey}::${notice.rawType}`} className="rounded-2xl bg-gray-900 text-white p-4 shadow-sm">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+                        {notice.category === 'key_place' ? <KeyRound size={16} /> : <BellRing size={16} />}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
+                          {notice.category === 'key_place' ? 'Key Place Reminder' : 'Home Cycle Update'}
+                        </div>
+                        <p className="text-sm font-medium text-white mt-0.5">{notice.message}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => playNotificationSound()}
+                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+                        title="Play sound"
+                      >
+                        <Volume2 size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDismissAdminNotice(notice)}
+                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+                        title="Dismiss"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    {notice.category === 'home_cycle' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleDismissAdminNotice(notice);
+                          setSelectedTask('home_cycle');
+                        }}
+                        className="flex-1 py-2 px-3 rounded-xl bg-white text-gray-900 text-xs font-semibold hover:bg-gray-100 transition"
+                      >
+                        Open Home Cycle
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDismissAdminNotice(notice)}
+                      className="py-2 px-3 rounded-xl bg-white/15 text-white text-xs font-semibold hover:bg-white/25 transition"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {sortedPendingKeyReminders.length > 0 && (
             <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4">

@@ -204,3 +204,91 @@ export function removeLocalKeyRemindersByCycle(cycleId) {
     existing.filter(r => String(r.cycleId || '').trim().toLowerCase() !== target)
   );
 }
+
+// ==========================================
+// Admin -> Staff Live Notifications + Sound
+// ==========================================
+export const ADMIN_NOTIFY_PREFIX = 'admin_notify:';
+
+export function buildAdminNotifyType({ id = Date.now(), category = 'general', targetStaff = 'ALL', message = '' }) {
+  const cleanCat = String(category || 'general').replace(/:/g, '').trim() || 'general';
+  const cleanStaff = encodeURIComponent(String(targetStaff || 'ALL').trim() || 'ALL');
+  const cleanMsg = encodeURIComponent(String(message || '').trim());
+  return `${ADMIN_NOTIFY_PREFIX}${id}:${cleanCat}:${cleanStaff}:${cleanMsg}`;
+}
+
+export function parseAdminNotifyRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(ADMIN_NOTIFY_PREFIX)) {
+    return null;
+  }
+  const parts = row.type.slice(ADMIN_NOTIFY_PREFIX.length).split(':');
+  if (parts.length < 4) return null;
+  const [id, category, rawStaff, ...msgParts] = parts;
+  let targetStaff = rawStaff;
+  let message = msgParts.join(':');
+  try { targetStaff = decodeURIComponent(rawStaff); } catch {}
+  try { message = decodeURIComponent(message); } catch {}
+  if (!message.trim()) return null;
+  return {
+    id: String(id || row.type),
+    dateKey: row.date_key,
+    category: category || 'general',
+    targetStaff: (targetStaff || 'ALL').trim(),
+    message: message.trim(),
+    rawType: row.type,
+    createdAt: row.created_at || null
+  };
+}
+
+let sharedAudioCtx = null;
+
+function getAudioContext() {
+  if (typeof window === 'undefined') return null;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new Ctx();
+  }
+  return sharedAudioCtx;
+}
+
+export function unlockNotificationAudio() {
+  try {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  } catch {}
+}
+
+export function playNotificationSound() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([180, 90, 180]);
+    }
+    const ctx = getAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    const notes = [1046.5, 1318.5, 1567.98]; // C6 -> E6 -> G6 pleasant chime
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + idx * 0.12;
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
