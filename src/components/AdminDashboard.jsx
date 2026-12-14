@@ -1848,6 +1848,9 @@ export default function AdminDashboard({ onExitAdmin }) {
           pushNote = pushData.sent > 0
             ? ` (Lock-screen push sent to ${pushData.sent} device${pushData.sent > 1 ? 's' : ''})`
             : ' (No devices subscribed for lock-screen push yet)';
+        } else {
+          const errData = await pushRes.json().catch(() => ({}));
+          pushNote = ` (Push failed: ${errData.error || pushRes.status})`;
         }
       } catch {}
 

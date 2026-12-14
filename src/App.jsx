@@ -164,7 +164,8 @@ function App() {
   }, [staffName, isAdminView, pushStatus]);
 
   useEffect(() => {
-    if (isAdminView || pushStatus !== 'prompt') return undefined;
+    const vapidKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY || '').trim();
+    if (isAdminView || pushStatus !== 'prompt' || !vapidKey) return undefined;
     try {
       if (localStorage.getItem('zum_push_prompted') === '1') return undefined;
     } catch {}
