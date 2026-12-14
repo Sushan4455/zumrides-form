@@ -1,4 +1,7 @@
-import webpush from 'web-push';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push');
 
 const PUSH_SUB_PREFIX = 'push_sub:';
 
@@ -47,17 +50,16 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'Supabase URL/key not configured on server.' });
   }
 
-  webpush.setVapidDetails(subject, publicKey, privateKey);
-
-  const {
-    title = 'Zum Operations',
-    body = 'Please check Zum Operations.',
-    category = 'general',
-    targetStaff = 'ALL',
-    url = '/'
-  } = req.body || {};
-
   try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+
+    const {
+      title = 'Zum Operations',
+      body = 'Please check Zum Operations.',
+      category = 'general',
+      targetStaff = 'ALL',
+      url = '/'
+    } = req.body || {};
     const subRes = await fetch(
       `${supabaseUrl}/rest/v1/schedule_overrides?date_key=eq.PUSH_SUB&select=id,type`,
       {
