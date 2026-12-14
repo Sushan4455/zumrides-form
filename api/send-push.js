@@ -1,7 +1,4 @@
-import { createRequire } from 'module';
-
-const require = createRequire(import.meta.url);
-const webpush = require('web-push');
+import * as webpush from 'web-push';
 
 const PUSH_SUB_PREFIX = 'push_sub:';
 
