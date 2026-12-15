@@ -2325,26 +2325,32 @@ export default function AdminDashboard({ onExitAdmin }) {
 
   if (!isAuthenticated) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F5F5F7] px-4 font-sans antialiased">
-        <div className="w-full max-w-[360px] bg-white rounded-[28px] p-8 border border-black/[0.06] text-center">
-          <div className="w-12 h-12 bg-[#1D1D1F] text-white flex items-center justify-center rounded-2xl font-semibold text-lg mx-auto mb-5">
-            Z
-          </div>
-          <h2 className="text-xl font-semibold tracking-tight text-[#1D1D1F] mb-1">Zum Operations</h2>
-          <p className="text-xs text-[#86868B] mb-7">Sign in to Admin Console</p>
-          <form onSubmit={handleLogin} className="flex flex-col gap-3.5">
-            {error && <p className="text-[#FF3B30] text-xs font-medium bg-[#FF3B30]/10 py-2 px-3 rounded-xl">{error}</p>}
+      <main className="min-h-[100dvh] flex flex-col items-center justify-center bg-[#F5F5F7] px-5 py-10 font-sans antialiased">
+        <section className="w-full max-w-[340px] bg-transparent text-center">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#86868B] mb-2">
+            Admin Console
+          </p>
+          <h2 className="text-2xl font-semibold tracking-tight text-[#1D1D1F] mb-8">
+            Zum Operations
+          </h2>
+          <form onSubmit={handleLogin} className="flex flex-col gap-3">
+            {error && (
+              <p className="text-[#FF3B30] text-xs font-medium bg-[#FF3B30]/10 py-2.5 px-3 rounded-2xl">
+                {error}
+              </p>
+            )}
             <input
               type="password"
-              placeholder="Enter admin password"
-              className="w-full px-4 py-3.5 rounded-2xl bg-[#F5F5F7] border border-transparent focus:border-black/15 focus:bg-white outline-none text-sm text-center text-[#1D1D1F] placeholder:text-[#86868B] transition-all"
+              placeholder="Admin password"
+              autoComplete="current-password"
+              className="w-full px-4 py-4 rounded-2xl bg-black/[0.045] focus:bg-white border border-transparent focus:border-black/10 outline-none text-base text-center text-[#1D1D1F] placeholder:text-[#86868B] transition-all"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
             <button
               disabled={loading}
               type="submit"
-              className="w-full py-3.5 bg-[#1D1D1F] text-white rounded-2xl text-sm font-medium hover:bg-black active:scale-[0.99] transition-all disabled:opacity-50 mt-1"
+              className="w-full py-4 bg-[#1D1D1F] text-white rounded-2xl text-sm font-semibold hover:bg-black active:scale-[0.99] transition-all disabled:opacity-50 mt-1"
             >
               {loading ? 'Signing in...' : 'Continue'}
             </button>
@@ -2352,12 +2358,12 @@ export default function AdminDashboard({ onExitAdmin }) {
           <button
             type="button"
             onClick={() => { if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
-            className="mt-4 text-xs font-medium text-[#86868B] hover:text-[#1D1D1F] transition"
+            className="mt-6 text-xs font-medium text-[#86868B] hover:text-[#1D1D1F] transition"
           >
             ← Back to Staff Form
           </button>
-        </div>
-      </div>
+        </section>
+      </main>
     );
   }
 
