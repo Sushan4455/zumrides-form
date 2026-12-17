@@ -346,22 +346,29 @@ export default function AdminDashboard({ onExitAdmin }) {
   const reportDateKey = getLocalDateKey(selectedDate);
   const dailyAssignments = getDailyAssignments(selectedDate, postponements);
   const overridesKey = `zum_report_overrides_${reportDateKey}`;
+  const REPORT_SYNC_PREFIX = 'report_sync:';
+  const clientIdRef = useRef(`client-${Math.random().toString(36).slice(2)}-${Date.now()}`);
+  const reportSyncTimerRef = useRef(null);
+  const lastSyncedReportAtRef = useRef(0);
+  const applyingRemoteSyncRef = useRef(false);
+  const overridesLoadedRef = useRef(false);
+  const [reportSyncVersion, setReportSyncVersion] = useState(0);
 
   const initialMainTitle = useMemo(() => {
     return localStorage.getItem(`zum_report_main_title_${reportDateKey}`) 
       || localStorage.getItem('zum_report_main_title') 
       || 'Daily Operations Report';
-  }, [reportDateKey]);
+  }, [reportDateKey, reportSyncVersion]);
 
   const initialSubtitle = useMemo(() => {
     return localStorage.getItem(`zum_report_subtitle_${reportDateKey}`) 
       || `Date: ${todayStr}  |  Prepared by: Automated System`;
-  }, [reportDateKey, todayStr]);
+  }, [reportDateKey, todayStr, reportSyncVersion]);
 
   const initialHeaderTag = useMemo(() => {
     return localStorage.getItem(`zum_report_tag_${reportDateKey}`) 
       || 'Zum Operations';
-  }, [reportDateKey]);
+  }, [reportDateKey, reportSyncVersion]);
 
   const todayAssignKey = getLocalDateKey();
   const isViewingTodayAssignments = assignDateKey === todayAssignKey;
@@ -666,7 +673,101 @@ export default function AdminDashboard({ onExitAdmin }) {
     setTimeout(() => setAssignMsg(''), 3500);
   };
 
+  const pushReportSyncToSupabase = async (overrideSnapshot = null, htmlSnapshot = null) => {
+    if (!isAuthenticated) return;
+    try {
+      const el = document.getElementById('report-editable-body');
+      const currentHtml = htmlSnapshot !== null
+        ? htmlSnapshot
+        : (el ? el.innerHTML : (localStorage.getItem(`liveEditHtml_v3_${reportDateKey}`) || ''));
+      const payload = {
+        overrides: overrideSnapshot || overrides,
+        html: currentHtml,
+        mainTitle: localStorage.getItem(`zum_report_main_title_${reportDateKey}`) || '',
+        subtitle: localStorage.getItem(`zum_report_subtitle_${reportDateKey}`) || '',
+        tag: localStorage.getItem(`zum_report_tag_${reportDateKey}`) || '',
+        updatedAt: Date.now(),
+        updatedBy: clientIdRef.current
+      };
+      lastSyncedReportAtRef.current = payload.updatedAt;
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', reportDateKey)
+        .like('type', `${REPORT_SYNC_PREFIX}%`);
+      await supabase
+        .from('schedule_overrides')
+        .insert([{ date_key: reportDateKey, type: `${REPORT_SYNC_PREFIX}${JSON.stringify(payload)}` }]);
+    } catch (e) {
+      console.error('Error syncing report to Supabase:', e);
+    }
+  };
+
+  const scheduleReportSync = (overrideSnapshot = null, htmlSnapshot = null, immediate = false) => {
+    if (applyingRemoteSyncRef.current) return;
+    if (reportSyncTimerRef.current) clearTimeout(reportSyncTimerRef.current);
+    if (immediate) {
+      pushReportSyncToSupabase(overrideSnapshot, htmlSnapshot);
+      return;
+    }
+    reportSyncTimerRef.current = setTimeout(() => {
+      pushReportSyncToSupabase(overrideSnapshot, htmlSnapshot);
+    }, 700);
+  };
+
+  const fetchReportSyncFromSupabase = async () => {
+    if (!isAuthenticated) return;
+    try {
+      const { data: syncRows, error: syncErr } = await supabase
+        .from('schedule_overrides')
+        .select('type, created_at')
+        .eq('date_key', reportDateKey)
+        .like('type', `${REPORT_SYNC_PREFIX}%`)
+        .order('id', { ascending: false })
+        .limit(1);
+      if (syncErr || !syncRows || syncRows.length === 0) return;
+
+      const raw = syncRows[0].type.slice(REPORT_SYNC_PREFIX.length);
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.updatedBy === clientIdRef.current) return;
+      if (parsed.updatedAt && parsed.updatedAt <= lastSyncedReportAtRef.current) return;
+
+      lastSyncedReportAtRef.current = parsed.updatedAt || Date.now();
+      applyingRemoteSyncRef.current = true;
+
+      if (parsed.overrides) {
+        localStorage.setItem(overridesKey, JSON.stringify(parsed.overrides));
+        setOverrides(parsed.overrides);
+      }
+      if (typeof parsed.html === 'string' && parsed.html.trim()) {
+        const cleanSavedHtml = parsed.html.replace(/<div class="report-header[^>]*>[\s\S]*?<\/div>\s*<\/div>/i, '');
+        localStorage.setItem(`liveEditHtml_v3_${reportDateKey}`, cleanSavedHtml);
+        const el = document.getElementById('report-editable-body');
+        if (el && (!document.activeElement || !el.contains(document.activeElement))) {
+          if (el.innerHTML !== cleanSavedHtml) {
+            el.innerHTML = cleanSavedHtml;
+          }
+        }
+      }
+      if (parsed.mainTitle) {
+        localStorage.setItem(`zum_report_main_title_${reportDateKey}`, parsed.mainTitle);
+      }
+      if (parsed.subtitle) {
+        localStorage.setItem(`zum_report_subtitle_${reportDateKey}`, parsed.subtitle);
+      }
+      if (parsed.tag) {
+        localStorage.setItem(`zum_report_tag_${reportDateKey}`, parsed.tag);
+      }
+      setReportSyncVersion(v => v + 1);
+      setTimeout(() => { applyingRemoteSyncRef.current = false; }, 100);
+    } catch (e) {
+      applyingRemoteSyncRef.current = false;
+    }
+  };
+
   useEffect(() => {
+    lastSyncedReportAtRef.current = 0;
+    overridesLoadedRef.current = false;
     const savedOverrides = localStorage.getItem(overridesKey);
     if (savedOverrides) {
       try {
@@ -678,10 +779,25 @@ export default function AdminDashboard({ onExitAdmin }) {
     } else {
       setOverrides(DEFAULT_OVERRIDES);
     }
-  }, [overridesKey]);
+    setTimeout(() => { overridesLoadedRef.current = true; }, 0);
+    if (isAuthenticated) {
+      fetchReportSyncFromSupabase();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overridesKey, isAuthenticated]);
+
+  useEffect(() => {
+    if (!overridesLoadedRef.current || applyingRemoteSyncRef.current || !isAuthenticated) return;
+    try {
+      localStorage.setItem(overridesKey, JSON.stringify(overrides));
+    } catch {}
+    scheduleReportSync(overrides, null, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overrides]);
 
   const handleUpdateNotes = () => {
     localStorage.setItem(overridesKey, JSON.stringify(overrides));
+    scheduleReportSync(overrides, null, true);
     setIsEditingNotes(false);
   };
 
@@ -689,6 +805,7 @@ export default function AdminDashboard({ onExitAdmin }) {
     if (window.confirm("Are you sure you want to permanently delete these notes?")) {
       setOverrides(DEFAULT_OVERRIDES);
       localStorage.removeItem(overridesKey);
+      scheduleReportSync(DEFAULT_OVERRIDES, '', true);
       setIsEditingNotes(false);
     }
   };
@@ -823,12 +940,16 @@ export default function AdminDashboard({ onExitAdmin }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance' }, () => {
         if (!isTypingInReport()) fetchDashboardData();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_overrides' }, () => {
+        if (!isTypingInReport()) fetchReportSyncFromSupabase();
+      })
       .subscribe();
 
     // 2. Active 5-second polling interval (skips if user is actively writing to prevent any cursor bounce)
     const pollInterval = setInterval(() => {
       if (!isTypingInReport()) {
         fetchDashboardData();
+        fetchReportSyncFromSupabase();
       }
     }, 5000);
 
@@ -999,9 +1120,11 @@ export default function AdminDashboard({ onExitAdmin }) {
   const saveCurrentReportHtml = (showIndicator = false) => {
     const el = document.getElementById('report-editable-body');
     if (el) {
+      const html = el.innerHTML;
       try {
-        localStorage.setItem(REPORT_HTML_STORAGE_KEY, el.innerHTML);
+        localStorage.setItem(REPORT_HTML_STORAGE_KEY, html);
       } catch (e) {}
+      scheduleReportSync(null, html, false);
       if (showIndicator) {
         triggerSaveIndicator();
       }
@@ -1012,9 +1135,11 @@ export default function AdminDashboard({ onExitAdmin }) {
     // Save to localStorage directly without triggering a React re-render while typing
     const el = document.getElementById('report-editable-body');
     if (el) {
+      const html = el.innerHTML;
       try {
-        localStorage.setItem(REPORT_HTML_STORAGE_KEY, el.innerHTML);
+        localStorage.setItem(REPORT_HTML_STORAGE_KEY, html);
       } catch (e) {}
+      scheduleReportSync(null, html, false);
     }
     // Show visual "Saved" badge smoothly without any React component re-render!
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -4328,6 +4453,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                         localStorage.setItem(`zum_report_main_title_${reportDateKey}`, e.currentTarget.innerText);
                         localStorage.setItem('zum_report_main_title', e.currentTarget.innerText);
                       } catch (err) {}
+                      scheduleReportSync(null, null, false);
                     }}
                   >
                     {initialMainTitle}
@@ -4358,6 +4484,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                       try {
                         localStorage.setItem(`zum_report_subtitle_${reportDateKey}`, e.currentTarget.innerText);
                       } catch (err) {}
+                      scheduleReportSync(null, null, false);
                     }}
                   >
                     {initialSubtitle}
@@ -4389,6 +4516,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                     try {
                       localStorage.setItem(`zum_report_tag_${reportDateKey}`, e.currentTarget.innerText);
                     } catch (err) {}
+                    scheduleReportSync(null, null, false);
                   }}
                 >
                   {initialHeaderTag}
