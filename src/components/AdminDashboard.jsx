@@ -4,7 +4,7 @@ import {
   Database, Wand2, Loader2, Eye, Trash2, Edit3, AlertTriangle, X, Filter, 
   Wrench, Menu, Bold, Italic, Underline, Type, List, ListOrdered, 
   AlignLeft, AlignCenter, AlignRight, Image as ImageIcon, RotateCcw, 
-  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send, Save
+  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send, Save, Download
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
