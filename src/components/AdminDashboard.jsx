@@ -4,7 +4,7 @@ import {
   Database, Wand2, Loader2, Eye, Trash2, Edit3, AlertTriangle, X, Filter, 
   Wrench, Menu, Bold, Italic, Underline, Type, List, ListOrdered, 
   AlignLeft, AlignCenter, AlignRight, Image as ImageIcon, RotateCcw, 
-  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send
+  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send, Save
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
@@ -353,6 +353,8 @@ export default function AdminDashboard({ onExitAdmin }) {
   const applyingRemoteSyncRef = useRef(false);
   const overridesLoadedRef = useRef(false);
   const [reportSyncVersion, setReportSyncVersion] = useState(0);
+  const [isSavingReport, setIsSavingReport] = useState(false);
+  const [reportSavedFeedback, setReportSavedFeedback] = useState('');
 
   const initialMainTitle = useMemo(() => {
     return localStorage.getItem(`zum_report_main_title_${reportDateKey}`) 
@@ -1279,6 +1281,122 @@ export default function AdminDashboard({ onExitAdmin }) {
     scanReportSections();
   };
 
+  const handleManualSaveReport = async () => {
+    if (isSavingReport) return;
+    setIsSavingReport(true);
+    setReportSavedFeedback('');
+    try {
+      updateRoutineSectionInDom(data?.routine || {}, overrides?.routine || '');
+      updateHomeCyclesSectionInDom(data?.home_cycles || []);
+      const el = document.getElementById('report-editable-body');
+      const html = el ? el.innerHTML : null;
+      if (html !== null) {
+        try { localStorage.setItem(REPORT_HTML_STORAGE_KEY, html); } catch {}
+      }
+      try { localStorage.setItem(overridesKey, JSON.stringify(overrides)); } catch {}
+      await pushReportSyncToSupabase(overrides, html);
+      triggerSaveIndicator();
+      setReportSavedFeedback('Saved');
+      setTimeout(() => setReportSavedFeedback(''), 2000);
+    } catch (err) {
+      alert('Failed to save report: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsSavingReport(false);
+    }
+  };
+
+  const updateRoutineSectionInDom = (routineMap, overrideRoutineText = '') => {
+    const el = document.getElementById('report-editable-body');
+    if (!el) return;
+    const nodes = getEditableSectionNodes();
+    const routineNode = nodes.find(n => /routine\s*cycle\s*checkups/i.test(n.querySelector('h3, h2')?.innerText || ''));
+    if (!routineNode) return;
+
+    const heading = routineNode.querySelector('h3, h2');
+    const headingHtml = heading ? heading.outerHTML : '<h3 class="text-base font-bold text-gray-900 mb-3 border-b border-gray-900 pb-2">2. Routine Cycle Checkups</h3>';
+    const staffList = routineMap ? Object.keys(routineMap) : [];
+    const totalCount = staffList.reduce((sum, s) => sum + (routineMap[s] || []).length, 0);
+    const issueRows = staffList.flatMap(s =>
+      (routineMap[s] || [])
+        .filter(r => r.condition === 'issue')
+        .map(r => ({ ...r, staff_name: s }))
+    );
+
+    const summaryText = (overrideRoutineText || '').trim()
+      ? `<p class="text-sm leading-relaxed text-gray-900 mb-4 whitespace-pre-wrap">${overrideRoutineText}</p>`
+      : `<p class="text-sm leading-relaxed text-gray-900 mb-4">${
+          staffList.length === 0
+            ? 'No routine checkups were submitted for this shift.'
+            : `Routine condition checks were completed by ${staffList.join(', ')}. Together, they submitted ${recordLabel(totalCount, 'cycle checkup record')}. The tables below show staff distribution and any recorded routine checkup issues.`
+        }</p>`;
+
+    let staffTableHtml = '';
+    if (staffList.length > 0) {
+      const staffRowsHtml = staffList.map(staff => {
+        const rows = routineMap[staff] || [];
+        const cycleText = rows.map(r => {
+          if (r.condition === 'issue') {
+            const parts = r.issue || r.parts_checked;
+            return parts ? `${r.cycle_id} (${parts})` : r.cycle_id;
+          }
+          return r.cycle_id;
+        }).join(', ');
+        return `
+          <tr>
+            <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${staff}</td>
+            <td class="border border-gray-400 py-2 px-3 text-gray-900 text-xs">${cycleText}</td>
+            <td class="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">${rows.length}</td>
+          </tr>
+        `;
+      }).join('');
+      staffTableHtml = `
+        <table class="w-full text-sm text-left border-collapse mb-4 border border-gray-400">
+          <thead>
+            <tr>
+              <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-1/4">Staff</th>
+              <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle IDs</th>
+              <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900 text-right w-16">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${staffRowsHtml}
+            <tr>
+              <td class="border border-gray-400 py-2 px-3 font-bold text-gray-900">Grand Total</td>
+              <td class="border border-gray-400"></td>
+              <td class="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">${totalCount}</td>
+            </tr>
+          </tbody>
+        </table>
+      `;
+    }
+
+    const issueBodyHtml = issueRows.length === 0
+      ? '<tr data-placeholder-row="true"><td colSpan="3" class="border border-gray-400 py-4 px-3 text-gray-900 italic">No routine checkup issues recorded for this shift.</td></tr>'
+      : issueRows.map(row => `
+          <tr>
+            <td class="border border-gray-400 py-2 px-3 font-bold text-gray-900">${row.cycle_id}</td>
+            <td class="border border-gray-400 py-2 px-3 text-gray-900">${row.staff_name || '—'}</td>
+            <td class="border border-gray-400 py-2 px-3 text-gray-900">${row.issue || row.parts_checked || '—'}</td>
+          </tr>
+        `).join('');
+
+    const issueTableHtml = `
+      <table class="w-full text-sm text-left border-collapse border border-gray-400">
+        <thead>
+          <tr>
+            <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-20">Cycle ID</th>
+            <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-24">Staff</th>
+            <th class="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Issue / Condition Description</th>
+          </tr>
+        </thead>
+        <tbody>${issueBodyHtml}</tbody>
+      </table>
+    `;
+
+    routineNode.innerHTML = `${headingHtml}\n${summaryText}\n${staffTableHtml}\n${issueTableHtml}`;
+    saveCurrentReportHtml();
+  };
+
   const updateHomeCyclesSectionInDom = (homeCyclesList) => {
     const el = document.getElementById('report-editable-body');
     if (!el) return;
@@ -1812,6 +1930,7 @@ export default function AdminDashboard({ onExitAdmin }) {
 
   const reportLoadedDateRef = useRef(null);
   const lastHomeCyclesJsonRef = useRef('');
+  const lastRoutineJsonRef = useRef('');
 
   useEffect(() => {
     if (reportLoadedDateRef.current === reportDateKey) return;
@@ -1833,6 +1952,9 @@ export default function AdminDashboard({ onExitAdmin }) {
         // Strip any legacy embedded report-header from savedHtml
         const cleanSavedHtml = savedHtml.replace(/<div class="report-header[^>]*>[\s\S]*?<\/div>\s*<\/div>/i, '');
         el.innerHTML = cleanSavedHtml;
+        if (data?.routine && Object.keys(data.routine).length > 0) {
+          updateRoutineSectionInDom(data.routine, overrides?.routine || '');
+        }
         if (data?.home_cycles && data.home_cycles.length > 0) {
           updateHomeCyclesSectionInDom(data.home_cycles);
         }
@@ -1840,6 +1962,20 @@ export default function AdminDashboard({ onExitAdmin }) {
     }
     reportLoadedDateRef.current = reportDateKey;
   }, [reportDateKey, routineStaff]);
+
+  // Keep routine checkups live and updated whenever fresh submissions arrive
+  useEffect(() => {
+    if (!data?.routine) return;
+    const currentJson = JSON.stringify(data.routine);
+    if (lastRoutineJsonRef.current === currentJson) return;
+    lastRoutineJsonRef.current = currentJson;
+
+    const el = document.getElementById('report-editable-body');
+    if (el && document.activeElement && el.contains(document.activeElement)) {
+      return;
+    }
+    updateRoutineSectionInDom(data.routine, overrides?.routine || '');
+  }, [data?.routine]);
 
   // Keep home cycles live and updated instantly whenever fresh submissions arrive
   useEffect(() => {
@@ -2718,6 +2854,15 @@ export default function AdminDashboard({ onExitAdmin }) {
                   />
                 </div>
               </div>
+              <button
+                type="button"
+                disabled={isSavingReport}
+                onClick={handleManualSaveReport}
+                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#F5F5F7] hover:bg-[#EBEBED] text-[#1D1D1F] border border-black/[0.06] rounded-full text-xs font-medium transition active:scale-[0.98] disabled:opacity-50"
+              >
+                {isSavingReport ? <Loader2 size={14} className="animate-spin" /> : reportSavedFeedback ? <Check size={14} className="text-emerald-600" /> : <Save size={14} strokeWidth={1.8} />}
+                {isSavingReport ? 'Saving...' : reportSavedFeedback || 'Save Report'}
+              </button>
               <button
                 onClick={generatePDF}
                 className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#1D1D1F] hover:bg-black text-white rounded-full text-xs font-medium transition active:scale-[0.98]"
