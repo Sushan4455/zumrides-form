@@ -138,7 +138,8 @@ export default function AdminDashboard({ onExitAdmin }) {
     individual: '',
     rider: '',
     mechanical: '',
-    extra: ''
+    extra: '',
+    exportedRoutine: null
   };
   const [overrides, setOverrides] = useState(DEFAULT_OVERRIDES);
   const [activeEditSection, setActiveEditSection] = useState('executive');
@@ -603,12 +604,6 @@ export default function AdminDashboard({ onExitAdmin }) {
       return sum + arr.length;
     }, 0);
 
-    const summaryLines = entries.map(([staff, cycles]) => {
-      const arr = String(cycles || '').split(/[,;\s]+/).map(x => x.replace(/^#/, '').trim()).filter(Boolean);
-      return `${staff} (${arr.length}): ${arr.map(id => `#${id}`).join(', ')}`;
-    });
-
-    const routineNote = `Assigned Routine Cycles (${assignDateKey} — ${totalAssigned} total):\n${summaryLines.join('\n')}`;
     const targetDateObj = parseLocalDateKey(assignDateKey);
     const targetOverridesKey = `zum_report_overrides_${assignDateKey}`;
     const targetHtmlKey = `liveEditHtml_v3_${assignDateKey}`;
@@ -619,10 +614,22 @@ export default function AdminDashboard({ onExitAdmin }) {
       if (raw) existingOverrides = { ...DEFAULT_OVERRIDES, ...JSON.parse(raw) };
     } catch {}
 
-    const nextOverrides = { ...existingOverrides, routine: routineNote };
+    const cleanedRoutineNote = /^Assigned Routine Cycles\s*\(/i.test(existingOverrides.routine || '')
+      ? ''
+      : (existingOverrides.routine || '');
+
+    const nextOverrides = {
+      ...existingOverrides,
+      routine: cleanedRoutineNote,
+      exportedRoutine: {
+        dateKey: assignDateKey,
+        assignments: currentAssignments
+      }
+    };
+
     try {
       localStorage.setItem(targetOverridesKey, JSON.stringify(nextOverrides));
-      // Clear cached HTML for that date so the report re-renders cleanly with the exported Routine details
+      // Clear cached HTML for that date so the report re-renders cleanly with the formatted table
       localStorage.removeItem(targetHtmlKey);
     } catch {}
 
@@ -650,7 +657,7 @@ export default function AdminDashboard({ onExitAdmin }) {
     } catch {}
 
     setActiveTab('reports');
-    setAssignMsg(`✅ Exported ${entries.length} staff assignments (${totalAssigned} cycles) to Daily Report!`);
+    setAssignMsg(`✅ Exported ${entries.length} staff assignments (${totalAssigned} cycles) into Routine table!`);
     setTimeout(() => setAssignMsg(''), 4000);
   };
 
@@ -1365,6 +1372,47 @@ export default function AdminDashboard({ onExitAdmin }) {
     }
   };
 
+  const getMergedRoutineTableRows = (routineMap, exportedRoutineObj = overrides?.exportedRoutine) => {
+    const exportedMap = exportedRoutineObj?.dateKey === reportDateKey ? (exportedRoutineObj.assignments || {}) : {};
+    const orderedStaff = [];
+    const seen = new Set();
+
+    Object.keys(routineMap || {}).forEach(s => {
+      const clean = s.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        orderedStaff.push(clean);
+      }
+    });
+    Object.keys(exportedMap).forEach(s => {
+      const clean = s.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        orderedStaff.push(clean);
+      }
+    });
+
+    return orderedStaff.map(staff => {
+      const liveKey = Object.keys(routineMap || {}).find(k => k.trim().toLowerCase() === staff.toLowerCase());
+      const submittedRows = liveKey ? (routineMap[liveKey] || []) : [];
+      if (submittedRows.length > 0) {
+        const cycleText = submittedRows.map(r => {
+          if (r.condition === 'issue') {
+            const parts = r.issue || r.parts_checked;
+            return parts ? `${r.cycle_id} (${parts})` : r.cycle_id;
+          }
+          return r.cycle_id;
+        }).join(', ');
+        return { staff, cycleText, count: submittedRows.length };
+      }
+
+      const expKey = Object.keys(exportedMap).find(k => k.trim().toLowerCase() === staff.toLowerCase());
+      const rawCycles = expKey ? exportedMap[expKey] : '';
+      const arr = String(rawCycles || '').split(/[,;\s]+/).map(x => x.replace(/^#/, '').trim()).filter(Boolean);
+      return { staff, cycleText: arr.join(', '), count: arr.length };
+    });
+  };
+
   const updateRoutineSectionInDom = (routineMap, overrideRoutineText = '') => {
     const el = document.getElementById('report-editable-body');
     if (!el) return;
@@ -1375,7 +1423,8 @@ export default function AdminDashboard({ onExitAdmin }) {
     const heading = routineNode.querySelector('h3, h2');
     const headingHtml = heading ? heading.outerHTML : '<h3 class="text-base font-bold text-gray-900 mb-3 border-b border-gray-900 pb-2">2. Routine Cycle Checkups</h3>';
     const staffList = routineMap ? Object.keys(routineMap) : [];
-    const totalCount = staffList.reduce((sum, s) => sum + (routineMap[s] || []).length, 0);
+    const mergedRows = getMergedRoutineTableRows(routineMap, overrides?.exportedRoutine);
+    const totalCount = mergedRows.reduce((sum, r) => sum + r.count, 0);
     const issueRows = staffList.flatMap(s =>
       (routineMap[s] || [])
         .filter(r => r.condition === 'issue')
@@ -1385,30 +1434,20 @@ export default function AdminDashboard({ onExitAdmin }) {
     const summaryText = (overrideRoutineText || '').trim()
       ? `<p class="text-sm leading-relaxed text-gray-900 mb-4 whitespace-pre-wrap">${overrideRoutineText}</p>`
       : `<p class="text-sm leading-relaxed text-gray-900 mb-4">${
-          staffList.length === 0
+          mergedRows.length === 0
             ? 'No routine checkups were submitted for this shift.'
-            : `Routine condition checks were completed by ${staffList.join(', ')}. Together, they submitted ${recordLabel(totalCount, 'cycle checkup record')}. The tables below show staff distribution and any recorded routine checkup issues.`
+            : `Routine condition checks were assigned and/or completed for ${mergedRows.map(r => r.staff).join(', ')} (${recordLabel(totalCount, 'cycle record')} total). The tables below show staff distribution and any recorded routine checkup issues.`
         }</p>`;
 
     let staffTableHtml = '';
-    if (staffList.length > 0) {
-      const staffRowsHtml = staffList.map(staff => {
-        const rows = routineMap[staff] || [];
-        const cycleText = rows.map(r => {
-          if (r.condition === 'issue') {
-            const parts = r.issue || r.parts_checked;
-            return parts ? `${r.cycle_id} (${parts})` : r.cycle_id;
-          }
-          return r.cycle_id;
-        }).join(', ');
-        return `
+    if (mergedRows.length > 0) {
+      const staffRowsHtml = mergedRows.map(row => `
           <tr>
-            <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${staff}</td>
-            <td class="border border-gray-400 py-2 px-3 text-gray-900 text-xs">${cycleText}</td>
-            <td class="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">${rows.length}</td>
+            <td class="border border-gray-400 py-2 px-3 font-medium text-gray-900">${row.staff}</td>
+            <td class="border border-gray-400 py-2 px-3 text-gray-900 text-xs">${row.cycleText}</td>
+            <td class="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">${row.count}</td>
           </tr>
-        `;
-      }).join('');
+        `).join('');
       staffTableHtml = `
         <table class="w-full text-sm text-left border-collapse mb-4 border border-gray-400">
           <thead>
@@ -4783,69 +4822,75 @@ export default function AdminDashboard({ onExitAdmin }) {
               </div>
 
               {/* Section 2: Routine Checkup — Summary + Issues Table */}
-              <div className="mb-12 break-inside-avoid">
-                <h3 className="text-base font-bold text-gray-900 mb-3 border-b border-gray-900 pb-2">2. Routine Cycle Checkups</h3>
-                {overrides.routine.trim() ? (
-                  <p className="text-sm leading-relaxed text-gray-900 mb-4 whitespace-pre-wrap">{overrides.routine}</p>
-                ) : (
-                  <p className="text-sm leading-relaxed text-gray-900 mb-4">
-                    {routineStaff.length === 0
-                      ? 'No routine checkups were submitted for this shift.'
-                      : `Routine condition checks were completed by ${routineStaff.join(', ')}. Together, they submitted ${recordLabel(routineTotal, 'cycle checkup record')}. The tables below show staff distribution and any recorded routine checkup issues.`}
-                  </p>
-                )}
-
-                {routineStaff.length > 0 && (
-                  <table className="w-full text-sm text-left border-collapse mb-4 border border-gray-400">
-                    <thead>
-                      <tr>
-                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-1/4">Staff</th>
-                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle IDs</th>
-                        <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 text-right w-16">Total</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {routineStaff.map(staff => (
-                        <tr key={staff}>
-                          <td className="border border-gray-400 py-2 px-3 font-medium text-gray-900">{staff}</td>
-                          <td className="border border-gray-400 py-2 px-3 text-gray-900 text-xs">{renderCycleGroup(data.routine[staff] || [])}</td>
-                          <td className="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">{(data.routine[staff] || []).length}</td>
-                        </tr>
-                      ))}
-                      <tr>
-                        <td className="border border-gray-400 py-2 px-3 font-bold text-gray-900">Grand Total</td>
-                        <td className="border border-gray-400"></td>
-                        <td className="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">
-                          {routineStaff.reduce((sum, s) => sum + (data.routine[s] || []).length, 0)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                )}
-
-                <table className="w-full text-sm text-left border-collapse border border-gray-400">
-                  <thead>
-                    <tr>
-                      <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-20">Cycle ID</th>
-                      <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-24">Staff</th>
-                      <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Issue / Condition Description</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {routineIssueRows.length === 0 ? (
-                      <tr data-placeholder-row="true"><td colSpan="3" className="border border-gray-400 py-4 px-3 text-gray-900 italic">No routine checkup issues recorded for this shift.</td></tr>
+              {(() => {
+                const mergedRoutineRows = getMergedRoutineTableRows(data.routine, overrides?.exportedRoutine);
+                const mergedRoutineTotal = mergedRoutineRows.reduce((sum, r) => sum + r.count, 0);
+                return (
+                  <div className="mb-12 break-inside-avoid">
+                    <h3 className="text-base font-bold text-gray-900 mb-3 border-b border-gray-900 pb-2">2. Routine Cycle Checkups</h3>
+                    {overrides.routine.trim() ? (
+                      <p className="text-sm leading-relaxed text-gray-900 mb-4 whitespace-pre-wrap">{overrides.routine}</p>
                     ) : (
-                      routineIssueRows.map((row, idx) => (
-                        <tr key={`routine-issue-${idx}`}>
-                          <td className="border border-gray-400 py-2 px-3 font-bold text-gray-900">{row.cycle_id}</td>
-                          <td className="border border-gray-400 py-2 px-3 text-gray-900">{row.staff_name || '—'}</td>
-                          <td className="border border-gray-400 py-2 px-3 text-gray-900">{row.issue || row.parts_checked || '—'}</td>
-                        </tr>
-                      ))
+                      <p className="text-sm leading-relaxed text-gray-900 mb-4">
+                        {mergedRoutineRows.length === 0
+                          ? 'No routine checkups were submitted for this shift.'
+                          : `Routine condition checks were assigned and/or completed for ${mergedRoutineRows.map(r => r.staff).join(', ')} (${recordLabel(mergedRoutineTotal, 'cycle record')} total). The tables below show staff distribution and any recorded routine checkup issues.`}
+                      </p>
                     )}
-                  </tbody>
-                </table>
-              </div>
+
+                    {mergedRoutineRows.length > 0 && (
+                      <table className="w-full text-sm text-left border-collapse mb-4 border border-gray-400">
+                        <thead>
+                          <tr>
+                            <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-1/4">Staff</th>
+                            <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Cycle IDs</th>
+                            <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 text-right w-16">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {mergedRoutineRows.map(row => (
+                            <tr key={row.staff}>
+                              <td className="border border-gray-400 py-2 px-3 font-medium text-gray-900">{row.staff}</td>
+                              <td className="border border-gray-400 py-2 px-3 text-gray-900 text-xs">{row.cycleText}</td>
+                              <td className="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">{row.count}</td>
+                            </tr>
+                          ))}
+                          <tr>
+                            <td className="border border-gray-400 py-2 px-3 font-bold text-gray-900">Grand Total</td>
+                            <td className="border border-gray-400"></td>
+                            <td className="border border-gray-400 py-2 px-3 text-right font-bold text-gray-900">
+                              {mergedRoutineTotal}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    )}
+
+                    <table className="w-full text-sm text-left border-collapse border border-gray-400">
+                      <thead>
+                        <tr>
+                          <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-20">Cycle ID</th>
+                          <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900 w-24">Staff</th>
+                          <th className="border border-gray-400 py-2 px-3 font-semibold text-gray-900">Issue / Condition Description</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {routineIssueRows.length === 0 ? (
+                          <tr data-placeholder-row="true"><td colSpan="3" className="border border-gray-400 py-4 px-3 text-gray-900 italic">No routine checkup issues recorded for this shift.</td></tr>
+                        ) : (
+                          routineIssueRows.map((row, idx) => (
+                            <tr key={`routine-issue-${idx}`}>
+                              <td className="border border-gray-400 py-2 px-3 font-bold text-gray-900">{row.cycle_id}</td>
+                              <td className="border border-gray-400 py-2 px-3 text-gray-900">{row.staff_name || '—'}</td>
+                              <td className="border border-gray-400 py-2 px-3 text-gray-900">{row.issue || row.parts_checked || '—'}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
 
               {/* Section 3: Pre-Task Check (Cross Check) */}
               <div className="mb-12 break-inside-avoid">
