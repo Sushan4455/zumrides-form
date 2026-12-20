@@ -153,6 +153,11 @@ body {
   color: #4b5563;
 }
 
+/* The complete-export appendix is intentionally hidden in the report editor. */
+.report-export-appendix {
+  display: none;
+}
+
 @media (max-width: 767px) {
   #pdf-report-content.report-document {
     padding: 28px 22px;
@@ -274,5 +279,63 @@ body {
   #pdf-report-content > div:not(.report-header):not(.report-footer):not(.report-top-logo),
   #pdf-report-content #report-editable-body > div:not(.report-header):not(.report-footer) {
     margin-bottom: 21px;
+  }
+
+  .report-export-appendix {
+    display: block !important;
+    color: #111827;
+    font-family: 'Play', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 9pt;
+  }
+
+  .report-export-page-break {
+    page-break-before: always;
+    break-before: page;
+  }
+
+  .report-export-appendix h3 {
+    margin: 0 0 5px;
+    font-size: 16pt;
+  }
+
+  .report-export-appendix h4 {
+    margin: 18px 0 6px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid #111827;
+    font-size: 11pt;
+    font-weight: 700;
+    page-break-after: avoid;
+  }
+
+  .report-export-meta {
+    margin: 0 0 14px;
+    color: #4b5563 !important;
+    text-align: left !important;
+  }
+
+  .report-export-appendix table {
+    width: 100%;
+    margin-bottom: 10px;
+    border-collapse: collapse;
+    table-layout: auto;
+  }
+
+  .report-export-appendix th,
+  .report-export-appendix td {
+    padding: 5px 6px;
+    border: 1px solid #9ca3af;
+    vertical-align: top;
+    text-align: left;
+    word-break: break-word;
+  }
+
+  .report-export-appendix th {
+    background: #f3f4f6;
+    font-weight: 700;
+  }
+
+  .report-export-appendix tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
 }

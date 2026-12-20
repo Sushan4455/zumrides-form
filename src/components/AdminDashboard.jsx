@@ -2645,6 +2645,13 @@ export default function AdminDashboard({ onExitAdmin }) {
     return schedule;
   };
   const upcomingSchedule = getUpcomingSchedule();
+  const reportInspectionRows = [
+    ...routineStaff.flatMap(staff => (data.routine[staff] || []).map(row => ({ ...row, type: 'Routine Checkup', staff: row.staff_name || staff }))),
+    ...pretaskStaff.flatMap(staff => (data.pretask[staff] || []).map(row => ({ ...row, type: 'Pre-Task Check', staff: row.staff_name || staff }))),
+    ...overallRows.map(row => ({ ...row, type: 'Overall Checkup', staff: row.staff_name || data.overall.staff || '—' })),
+    ...stationRows.map(row => ({ ...row, type: 'Station Visit', staff: row.staff_name || data.station.staff || '—' }))
+  ];
+  const reportAssignmentRows = Object.entries(currentAssignments || {});
 
   return (
     <div className="flex h-screen print:h-auto w-full bg-[#F5F5F7] print:bg-white font-sans antialiased text-[#1D1D1F] overflow-hidden print:overflow-visible print:block relative">
@@ -2866,8 +2873,9 @@ export default function AdminDashboard({ onExitAdmin }) {
               <button
                 onClick={generatePDF}
                 className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#1D1D1F] hover:bg-black text-white rounded-full text-xs font-medium transition active:scale-[0.98]"
+                title="Export the complete report and operational details as a PDF"
               >
-                <FileText size={14} strokeWidth={1.8} /> Export PDF
+                <Download size={14} strokeWidth={1.8} /> Export Full Report
               </button>
             </div>
           )}
@@ -5065,6 +5073,76 @@ export default function AdminDashboard({ onExitAdmin }) {
                 <p className="text-sm leading-relaxed text-gray-900 mt-3">
                   This report reflects only the information entered in the Zum Operations forms for the reporting period shown above.
                 </p>
+              </div>
+
+              {/* Print-only appendix: included by the single Export Full Report button. */}
+              <div className="report-export-appendix">
+                <div className="report-export-page-break">
+                  <h3>Operational Details Appendix</h3>
+                  <p className="report-export-meta">Report date: {formatDateKeyLabel(reportDateKey)}</p>
+
+                  <h4>Assigned Cycles ({reportAssignmentRows.length} staff)</h4>
+                  <table>
+                    <thead><tr><th>Staff</th><th>Assigned Cycles</th></tr></thead>
+                    <tbody>{reportAssignmentRows.length > 0 ? reportAssignmentRows.map(([staff, cycles]) => (
+                      <tr key={`export-assignment-${staff}`}><td>{staff}</td><td>{cycles}</td></tr>
+                    )) : <tr><td colSpan="2">No assignments recorded for {formatDateKeyLabel(assignDateKey)}.</td></tr>}</tbody>
+                  </table>
+
+                  <h4>Upcoming Schedule (Next 14 Days)</h4>
+                  <table>
+                    <thead><tr><th>Date</th><th>Overall Visit</th><th>Station Visit</th></tr></thead>
+                    <tbody>{upcomingSchedule.map(item => (
+                      <tr key={`export-schedule-${item.dateKey}`}>
+                        <td>{item.dateString}</td>
+                        <td>{item.overall?.staff || 'Not scheduled'}{item.overall?.cycles?.length ? ` — ${item.overall.cycles.join(', ')}` : ''}</td>
+                        <td>{item.station?.staff || 'Not scheduled'}{item.station?.cycles?.length ? ` — ${item.station.cycles.join(', ')}` : ''}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+
+                  <h4>Cycle Inspection Records ({reportInspectionRows.length})</h4>
+                  <table>
+                    <thead><tr><th>Type</th><th>Cycle</th><th>Staff</th><th>Condition</th><th>Details</th><th>Odometer</th></tr></thead>
+                    <tbody>{reportInspectionRows.length > 0 ? reportInspectionRows.map((row, idx) => (
+                      <tr key={`export-inspection-${row.type}-${row.cycle_id}-${idx}`}>
+                        <td>{row.type}</td><td>{row.cycle_id || '—'}</td><td>{row.staff}</td><td>{row.condition || '—'}</td><td>{row.issue || row.parts_checked || '—'}</td><td>{row.odometer || '—'}</td>
+                      </tr>
+                    )) : <tr><td colSpan="6">No cycle inspection records.</td></tr>}</tbody>
+                  </table>
+
+                  <h4>Maintenance ({maintenance.length})</h4>
+                  <table>
+                    <thead><tr><th>Cycle</th><th>Staff</th><th>Repair Details</th></tr></thead>
+                    <tbody>{maintenance.length > 0 ? maintenance.map((row, idx) => (
+                      <tr key={`export-maintenance-${row.cycleId}-${idx}`}><td>{row.cycleId || '—'}</td><td>{row.staffName || '—'}</td><td>{row.fix || '—'}</td></tr>
+                    )) : <tr><td colSpan="3">No maintenance records.</td></tr>}</tbody>
+                  </table>
+
+                  <h4>Battery Swaps ({data.battery_swaps?.length || 0})</h4>
+                  <table>
+                    <thead><tr><th>Staff</th><th>Cycle</th><th>Incoming Battery</th><th>Outgoing Battery</th></tr></thead>
+                    <tbody>{(data.battery_swaps || []).length > 0 ? data.battery_swaps.map((row, idx) => (
+                      <tr key={`export-swap-${row.id || idx}`}><td>{row.staff_name || '—'}</td><td>{row.cycle_id || '—'}</td><td>{row.in_battery_id || '—'}</td><td>{row.out_battery_id || '—'}</td></tr>
+                    )) : <tr><td colSpan="4">No battery swap records.</td></tr>}</tbody>
+                  </table>
+
+                  <h4>Home Cycles ({data.home_cycles?.length || 0})</h4>
+                  <table>
+                    <thead><tr><th>Name</th><th>Cycle</th><th>Key Status</th><th>Battery</th></tr></thead>
+                    <tbody>{(data.home_cycles || []).length > 0 ? data.home_cycles.map((row, idx) => (
+                      <tr key={`export-home-${row.id || idx}`}><td>{row.manual_name || '—'}</td><td>{row.home_cycle_id || '—'}</td><td>{row.key_status || '—'}</td><td>{row.old_battery_id || row.new_battery_id || '—'}</td></tr>
+                    )) : <tr><td colSpan="4">No home cycle records.</td></tr>}</tbody>
+                  </table>
+
+                  <h4>Battery Tests ({data.battery_tests?.length || 0})</h4>
+                  <table>
+                    <thead><tr><th>Battery</th><th>Staff</th><th>Condition</th><th>Issue</th><th>Fix Details</th></tr></thead>
+                    <tbody>{(data.battery_tests || []).length > 0 ? data.battery_tests.map((row, idx) => (
+                      <tr key={`export-test-${row.id || idx}`}><td>{row.battery_id || '—'}</td><td>{row.staff_name || '—'}</td><td>{row.condition || '—'}</td><td>{row.issue || '—'}</td><td>{row.fix_description || '—'}</td></tr>
+                    )) : <tr><td colSpan="5">No battery test records.</td></tr>}</tbody>
+                  </table>
+                </div>
               </div>
 
               {/* Footer */}
