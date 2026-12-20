@@ -594,6 +594,66 @@ export default function AdminDashboard({ onExitAdmin }) {
     await persistAssignments({}, [], staffToDelete);
   };
 
+  const handleExportAssignmentsToReport = async () => {
+    const entries = Object.entries(currentAssignments || {});
+    if (entries.length === 0) return;
+
+    const totalAssigned = entries.reduce((sum, [, c]) => {
+      const arr = String(c || '').split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+      return sum + arr.length;
+    }, 0);
+
+    const summaryLines = entries.map(([staff, cycles]) => {
+      const arr = String(cycles || '').split(/[,;\s]+/).map(x => x.replace(/^#/, '').trim()).filter(Boolean);
+      return `${staff} (${arr.length}): ${arr.map(id => `#${id}`).join(', ')}`;
+    });
+
+    const routineNote = `Assigned Routine Cycles (${assignDateKey} — ${totalAssigned} total):\n${summaryLines.join('\n')}`;
+    const targetDateObj = parseLocalDateKey(assignDateKey);
+    const targetOverridesKey = `zum_report_overrides_${assignDateKey}`;
+    const targetHtmlKey = `liveEditHtml_v3_${assignDateKey}`;
+
+    let existingOverrides = DEFAULT_OVERRIDES;
+    try {
+      const raw = localStorage.getItem(targetOverridesKey);
+      if (raw) existingOverrides = { ...DEFAULT_OVERRIDES, ...JSON.parse(raw) };
+    } catch {}
+
+    const nextOverrides = { ...existingOverrides, routine: routineNote };
+    try {
+      localStorage.setItem(targetOverridesKey, JSON.stringify(nextOverrides));
+      // Clear cached HTML for that date so the report re-renders cleanly with the exported Routine details
+      localStorage.removeItem(targetHtmlKey);
+    } catch {}
+
+    setSelectedDate(targetDateObj);
+    setOverrides(nextOverrides);
+
+    try {
+      const payload = {
+        overrides: nextOverrides,
+        html: '',
+        mainTitle: localStorage.getItem(`zum_report_main_title_${assignDateKey}`) || '',
+        subtitle: localStorage.getItem(`zum_report_subtitle_${assignDateKey}`) || '',
+        tag: localStorage.getItem(`zum_report_tag_${assignDateKey}`) || '',
+        updatedAt: Date.now(),
+        updatedBy: clientIdRef.current
+      };
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', assignDateKey)
+        .like('type', `${REPORT_SYNC_PREFIX}%`);
+      await supabase
+        .from('schedule_overrides')
+        .insert([{ date_key: assignDateKey, type: `${REPORT_SYNC_PREFIX}${JSON.stringify(payload)}` }]);
+    } catch {}
+
+    setActiveTab('reports');
+    setAssignMsg(`✅ Exported ${entries.length} staff assignments (${totalAssigned} cycles) to Daily Report!`);
+    setTimeout(() => setAssignMsg(''), 4000);
+  };
+
   const handleCopyAssignmentsToToday = async () => {
     const entries = Object.entries(currentAssignments);
     if (entries.length === 0) return;
@@ -3172,6 +3232,17 @@ export default function AdminDashboard({ onExitAdmin }) {
                             </button>
                           )}
                         </>
+                      )}
+
+                      {Object.keys(currentAssignments).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleExportAssignmentsToReport}
+                          className="px-3.5 py-1.5 bg-[#1D1D1F] hover:bg-black text-white rounded-full text-xs font-semibold transition active:scale-95 flex items-center gap-1.5"
+                          title="Export all assigned cycles into Daily Report"
+                        >
+                          <FileText size={13} /> Export to Report
+                        </button>
                       )}
 
                       {isViewingTodayAssignments && Object.keys(currentAssignments).length > 0 && (
