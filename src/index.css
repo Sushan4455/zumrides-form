@@ -15,9 +15,16 @@ body,
 }
 
 body {
-  @apply bg-gray-50 text-gray-900;
+  background-color: #EAE0C8;
+  background-image:
+    linear-gradient(128deg, rgba(255, 252, 242, 0.38) 0%, transparent 42%),
+    linear-gradient(218deg, rgba(168, 152, 118, 0.16) 0%, transparent 38%),
+    linear-gradient(312deg, rgba(255, 250, 236, 0.32) 0%, transparent 46%),
+    radial-gradient(ellipse at 22% 28%, rgba(255, 252, 244, 0.45) 0%, transparent 55%);
+  background-attachment: fixed;
+  color: #1D1D1F;
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 }
 
 /* Report preview - mirrors the clean A4 reference layout without changing content. */

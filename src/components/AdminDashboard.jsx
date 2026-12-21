@@ -4,11 +4,11 @@ import {
   Database, Wand2, Loader2, Eye, Trash2, Edit3, AlertTriangle, X, Filter, 
   Wrench, Menu, Bold, Italic, Underline, Type, List, ListOrdered, 
   AlignLeft, AlignCenter, AlignRight, Image as ImageIcon, RotateCcw, 
-  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send, Save, Download
+  Check, PlusCircle, MinusCircle, Sparkles, Table as TableIcon, ArrowUp, ArrowDown, ListFilter, Camera, BellRing, KeyRound, Send, Save, Download, BookOpen
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
-import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX } from '../utils';
+import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX, parseJournalRow, JOURNAL_PREFIX } from '../utils';
 import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
@@ -122,6 +122,7 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [activeAdminNotices, setActiveAdminNotices] = useState([]);
   const [sendingNotify, setSendingNotify] = useState(false);
   const [notifyStatusMsg, setNotifyStatusMsg] = useState('');
+  const [journalEntries, setJournalEntries] = useState([]);
   const [recentAssignmentDates, setRecentAssignmentDates] = useState([]);
   const [currentAssignments, setCurrentAssignments] = useState(() => {
     return getStoredAssignments(getLocalDateKey());
@@ -231,6 +232,14 @@ export default function AdminDashboard({ onExitAdmin }) {
   }, {});
   Object.entries(maintenanceByStaff).forEach(([staff, count]) => {
     addStaffWork(staff, `completed ${recordLabel(count, 'mechanical maintenance activity')}`);
+  });
+  journalEntries.forEach((j) => {
+    const existingKey = Array.from(staffWork.keys()).find(k => {
+      const a = k.trim().toLowerCase();
+      const b = j.staffName.trim().toLowerCase();
+      return a === b || a.split(/\s+/)[0] === b.split(/\s+/)[0];
+    });
+    addStaffWork(existingKey || j.staffName, `Daily Journal: ${j.entry}`);
   });
 
   const sectionTitles = {
@@ -969,6 +978,16 @@ export default function AdminDashboard({ onExitAdmin }) {
       }
 
       setData(result);
+
+      try {
+        const { data: jRows } = await supabase
+          .from('schedule_overrides')
+          .select('*')
+          .eq('date_key', getLocalDateKey(selectedDate))
+          .like('type', `${JOURNAL_PREFIX}%`)
+          .order('id', { ascending: true });
+        setJournalEntries((jRows || []).map(parseJournalRow).filter(Boolean));
+      } catch {}
       setConnectionError('');
     } catch (err) {
       console.error("Dashboard fetch error:", err);
@@ -2191,7 +2210,12 @@ export default function AdminDashboard({ onExitAdmin }) {
 
       let pushNote = '';
       try {
-        const pushTitle = notifyCategory === 'key_place' ? 'Key Place Reminder' : 'Update Home Cycle';
+        const pushTitle =
+          notifyCategory === 'key_place'
+            ? 'Key Place Reminder'
+            : notifyCategory === 'journal'
+            ? 'Daily Journal'
+            : 'Update Home Cycle';
         const pushRes = await fetch('/api/send-push', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2685,7 +2709,7 @@ export default function AdminDashboard({ onExitAdmin }) {
 
   if (!isAuthenticated) {
     return (
-      <main className="min-h-[100dvh] flex flex-col items-center justify-center bg-[#F5F5F7] px-5 py-10 font-sans antialiased">
+      <main className="min-h-[100dvh] flex flex-col items-center justify-center bg-[#EAE0C8] px-5 py-10 font-sans antialiased">
         <section className="w-full max-w-[340px] bg-transparent text-center">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#86868B] mb-2">
             Admin Console
@@ -5926,7 +5950,7 @@ export default function AdminDashboard({ onExitAdmin }) {
             <form onSubmit={handleSendAdminNotification} className="flex flex-col gap-3.5">
               <div>
                 <label className="block text-xs font-semibold text-[#6E6E73] mb-1.5">Quick Preset</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -5954,6 +5978,20 @@ export default function AdminDashboard({ onExitAdmin }) {
                     }`}
                   >
                     <KeyRound size={14} /> Put Key in Key Place
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifyCategory('journal');
+                      setNotifyMessage("Please write your Daily Journal entry for today's tasks.");
+                    }}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 transition ${
+                      notifyCategory === 'journal'
+                        ? 'bg-[#1D1D1F] text-white border-[#1D1D1F]'
+                        : 'bg-[#F5F5F7] text-[#1D1D1F] border-black/[0.06] hover:bg-[#EBEBED]'
+                    }`}
+                  >
+                    <BookOpen size={14} /> Daily Journal
                   </button>
                 </div>
               </div>

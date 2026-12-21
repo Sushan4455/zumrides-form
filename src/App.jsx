@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X } from "lucide-react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X, BookOpen } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
+import JournalForm from "./components/JournalForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -350,10 +351,16 @@ function App() {
 
   if (selectedTask && (staffName || selectedTask === 'home_cycle')) {
     return (
-      <main className="min-h-[100dvh] bg-gray-50 px-3 py-4 sm:px-6 sm:py-12 flex justify-center">
+      <main className="min-h-[100dvh] bg-transparent px-3 py-4 sm:px-6 sm:py-12 flex justify-center">
         <div className="w-full max-w-md bg-transparent py-1 sm:py-4">
           {selectedTask === 'feedback' ? (
             <FeedbackForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'journal' ? (
+            <JournalForm
+              staffName={staffName}
+              onBack={() => setSelectedTask(null)}
+              onOpenHomeCycle={() => setSelectedTask('home_cycle')}
+            />
           ) : selectedTask === 'offline_cycles' ? (
             <OfflineCyclesForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : (
@@ -377,6 +384,7 @@ function App() {
 
   const toolForms = [
     { key: 'offline_cycles', label: 'Offline Cycles', icon: WifiOff, task: 'offline_cycles', isPrimary: true },
+    { key: 'journal', label: 'Daily Journal', icon: BookOpen, task: 'journal', isPrimary: false },
     { key: 'feedback', label: 'Cycle Feedback', icon: MessageSquare, task: 'feedback', isPrimary: false }
   ].filter(form => !hiddenForms[form.key]);
 
@@ -385,20 +393,20 @@ function App() {
   ];
 
   return (
-    <main className="min-h-[100dvh] bg-gray-50 px-3 py-6 sm:px-6 sm:py-12 flex items-center justify-center">
+    <main className="min-h-[100dvh] bg-transparent px-4 py-6 sm:px-6 sm:py-12 flex items-center justify-center">
       <section className="w-full max-w-md bg-transparent">
-        <div className="flex flex-col gap-5 sm:gap-8">
-          <h1 className="text-2xl font-semibold text-center text-gray-900">Zum Operations</h1>
+        <div className="flex flex-col gap-5">
+          <h1 className="text-[26px] font-bold text-[#1D1D1F] tracking-tight">Zum Operations</h1>
 
           <div>
-            <label className="block text-sm font-medium text-gray-500 mb-2">Your Name</label>
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4F493C] mb-1.5">Your Name</label>
             <input 
               type="text"
               list="staff-names"
               placeholder="Select or type your name..."
               value={staffName} 
               onChange={(e) => { setStaffName(e.target.value); setNameError(false); }} 
-              className={`w-full rounded-xl bg-gray-100 px-4 py-3.5 sm:py-4 text-base font-medium text-gray-900 outline-none focus:ring-2 focus:ring-black ${nameError ? 'border border-red-500' : 'border-none'}`}
+              className={`w-full rounded-xl bg-[#F6F1E4] border px-4 py-3 text-sm font-medium text-[#1D1D1F] outline-none focus:border-[#1D1D1F] ${nameError ? 'border-[#B91C1C]' : 'border-[#CFC2A3]'}`}
             />
             <datalist id="staff-names">
               {dynamicStaffSuggestions.map(name => (
@@ -418,18 +426,18 @@ function App() {
                     </div>
                     <div className="min-w-0">
                       <div className="text-[11px] font-medium text-gray-400">
-                        {notice.category === 'key_place' ? 'Key Place' : 'Home Cycle'}
+                        {notice.category === 'key_place' ? 'Key Place' : notice.category === 'journal' ? 'Daily Journal' : 'Home Cycle'}
                       </div>
                       <p className="text-sm font-medium text-gray-900 leading-snug">{notice.message}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {notice.category === 'home_cycle' && (
+                    {(notice.category === 'home_cycle' || notice.category === 'journal') && (
                       <button
                         type="button"
                         onClick={() => {
                           handleDismissAdminNotice(notice);
-                          setSelectedTask('home_cycle');
+                          setSelectedTask(notice.category === 'journal' ? 'journal' : 'home_cycle');
                         }}
                         className="px-3 py-1.5 rounded-xl bg-gray-900 text-white text-xs font-medium hover:bg-black transition"
                       >
@@ -514,7 +522,7 @@ function App() {
                           if (!staffName) return setNameError(true);
                           setSelectedTask(form.task);
                         }}
-                        className={`relative min-h-20 sm:min-h-28 rounded-2xl bg-gray-100 p-3 sm:p-5 text-gray-900 border-none transition hover:bg-gray-200 active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 sm:gap-2 ${isLastOdd ? 'col-span-2' : 'col-span-1'}`}
+                        className={`relative min-h-20 sm:min-h-24 rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-3 sm:p-4 text-[#1D1D1F] transition hover:border-[#1D1D1F] active:scale-[0.98] flex flex-col items-center justify-center gap-1.5 ${isLastOdd ? 'col-span-2' : 'col-span-1'}`}
                       >
                         {hasKeyBadge && (
                           <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500 text-white">
@@ -542,8 +550,8 @@ function App() {
                         setSelectedTask(tool.task);
                       }}
                       className={tool.isPrimary 
-                        ? "w-full min-h-12 sm:min-h-14 rounded-2xl bg-gray-900 px-4 sm:px-5 py-3.5 sm:py-4 text-white font-semibold border-none transition hover:bg-black active:scale-[0.99] flex items-center justify-center gap-2 text-sm sm:text-base"
-                        : "w-full min-h-12 sm:min-h-14 rounded-2xl bg-gray-100 px-4 sm:px-5 py-3.5 sm:py-4 text-gray-900 font-semibold border-none transition hover:bg-gray-200 active:scale-[0.99] flex items-center justify-center gap-2 text-sm sm:text-base"
+                        ? "w-full min-h-12 sm:min-h-14 rounded-2xl bg-[#1D1D1F] px-4 sm:px-5 py-3.5 text-[#F6F1E4] font-semibold border-none transition hover:bg-[#2C2C2E] active:scale-[0.99] flex items-center justify-center gap-2 text-sm sm:text-base"
+                        : "w-full min-h-12 sm:min-h-14 rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] px-4 sm:px-5 py-3.5 text-[#1D1D1F] font-semibold transition hover:border-[#1D1D1F] active:scale-[0.99] flex items-center justify-center gap-2 text-sm sm:text-base"
                       }
                     >
                       <Icon size={18} /> <span>{tool.label}</span>

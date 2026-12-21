@@ -279,6 +279,40 @@ export function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
+// ==========================================
+// Staff Daily Journal Entries
+// ==========================================
+export const JOURNAL_PREFIX = 'journal:';
+
+export function buildJournalType({ id = Date.now(), staffName = 'Staff', entry = '' }) {
+  const cleanStaff = encodeURIComponent(String(staffName || 'Staff').trim() || 'Staff');
+  const cleanEntry = encodeURIComponent(String(entry || '').trim());
+  return `${JOURNAL_PREFIX}${id}:${cleanStaff}:${cleanEntry}`;
+}
+
+export function parseJournalRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(JOURNAL_PREFIX)) {
+    return null;
+  }
+  const parts = row.type.slice(JOURNAL_PREFIX.length).split(':');
+  if (parts.length < 3) return null;
+  const [id, rawStaff, ...entryParts] = parts;
+  let staffName = rawStaff;
+  let entry = entryParts.join(':');
+  try { staffName = decodeURIComponent(rawStaff); } catch {}
+  try { entry = decodeURIComponent(entry); } catch {}
+  if (!entry.trim()) return null;
+  return {
+    id: String(id || row.id || row.type),
+    rowId: row.id,
+    dateKey: row.date_key,
+    staffName: (staffName || 'Staff').trim(),
+    entry: entry.trim(),
+    rawType: row.type,
+    createdAt: row.created_at || null,
+  };
+}
+
 export function playNotificationSound() {
   try {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
