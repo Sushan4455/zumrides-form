@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Crown, Award, CheckCircle2, MinusCircle, ShieldCheck, Trash2, Sparkles, X
+  ArrowLeft, Crown, Award, CheckCircle2, MinusCircle, ShieldCheck, Trash2, Sparkles, X, RefreshCw
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import {
@@ -63,7 +63,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .from('schedule_overrides')
           .select('*')
           .like('type', `${LEADER_SCORE_PREFIX}%`)
-          .order('id', { ascending: false })
+          .order('date_key', { ascending: false })
           .limit(500),
         supabase
           .from('schedule_overrides')
@@ -75,7 +75,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .from('schedule_overrides')
           .select('*')
           .like('type', `${JOURNAL_PREFIX}%`)
-          .order('id', { ascending: false })
+          .order('date_key', { ascending: false })
           .limit(500),
         supabase
           .from('tasks')
@@ -85,7 +85,11 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .limit(1000),
       ]);
 
-      setScoreRows((scoresRes.data || []).map(parseLeaderScoreRow).filter(Boolean));
+      const parsedScores = (scoresRes.data || [])
+        .map(parseLeaderScoreRow)
+        .filter(Boolean)
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+      setScoreRows(parsedScores);
       setJournalRows((journalRes.data || []).map(parseJournalRow).filter(Boolean));
       setTaskRows(tasksRes.data || []);
 
@@ -100,7 +104,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
   useEffect(() => {
     loadLive();
-    const poll = setInterval(loadLive, 12000);
+    const poll = setInterval(loadLive, 4000);
     const channel = supabase
       .channel('web-leaderboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_overrides' }, loadLive)
@@ -231,7 +235,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           </div>
           {entry && (
             <span className="font-mono text-[10px] text-[#4F493C]">
-              {entry.accuracy}% • {entry.streak}d
+              {entry.accuracy != null ? `${entry.accuracy}%` : '—'} • {entry.streak}d
             </span>
           )}
         </div>
@@ -255,7 +259,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
               <div>
                 <h2 className="text-lg font-bold text-[#1D1D1F]">{selectedDetail.staff}</h2>
                 <p className="text-xs text-[#4F493C]">
-                  Rank #{selectedDetail.rank} • {selectedDetail.latestShift} • {selectedDetail.totalPoints} pts
+                  Rank #{selectedDetail.rank}{selectedDetail.latestShift ? ` • ${selectedDetail.latestShift}` : ''} • {selectedDetail.totalPoints} pts
                 </p>
               </div>
               <button
@@ -269,7 +273,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] py-2.5 text-center">
-                <div className="font-mono text-base font-bold text-[#1D1D1F]">{selectedDetail.accuracy}%</div>
+                <div className="font-mono text-base font-bold text-[#1D1D1F]">{selectedDetail.accuracy != null ? `${selectedDetail.accuracy}%` : '—'}</div>
                 <div className="text-[10px] font-semibold text-[#4F493C]">Accuracy</div>
               </div>
               <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] py-2.5 text-center">
@@ -346,6 +350,14 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
             <ArrowLeft size={18} />
           </button>
           <h1 className="text-xl font-bold text-[#1D1D1F] tracking-tight">Leaderboard</h1>
+          <button
+            type="button"
+            onClick={loadLive}
+            aria-label="Refresh Leaderboard"
+            className="absolute right-0 inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#F6F1E4] border border-[#CFC2A3] text-[#1D1D1F] hover:border-[#1D1D1F] transition"
+          >
+            <RefreshCw size={16} />
+          </button>
         </header>
 
         {/* Timeframe Segmented Pills: Daily / Weekly / Monthly / All time */}
@@ -428,7 +440,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                               {item.staff}{isMe ? ' (YOU)' : ''}
                             </div>
                             <div className={`font-mono text-[10px] truncate ${isMe ? 'text-[#CFC2A3]' : 'text-[#4F493C]'}`}>
-                              {item.accuracy}% • {item.ptsPerShift}/shift • {item.streak}d
+                              {item.accuracy != null ? `${item.accuracy}%` : '—'} • {item.ptsPerShift}/shift • {item.streak}d
                             </div>
                           </div>
                         </div>

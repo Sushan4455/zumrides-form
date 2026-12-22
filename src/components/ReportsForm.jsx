@@ -65,8 +65,8 @@ export default function ReportsForm({ staffName, onBack }) {
         supabase.from('tasks').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('home_cycles').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('maintenance').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
-        supabase.from('schedule_overrides').select('*').like('type', `${LEADER_SCORE_PREFIX}%`).order('id', { ascending: false }).limit(500),
-        supabase.from('schedule_overrides').select('*').like('type', `${JOURNAL_PREFIX}%`).order('id', { ascending: false }).limit(500),
+        supabase.from('schedule_overrides').select('*').like('type', `${LEADER_SCORE_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
+        supabase.from('schedule_overrides').select('*').like('type', `${JOURNAL_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
         supabase.from('tasks').select('id, task_type, cycle_id, condition, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
       ]);
 
@@ -412,7 +412,7 @@ export default function ReportsForm({ staffName, onBack }) {
                 `+${r.routinePoints}`,
                 `+${r.journalPoints}`,
                 `+${r.leaderPositive}/-${r.leaderDeductions}`,
-                `${r.accuracy}%`,
+                r.accuracy != null ? `${r.accuracy}%` : '—',
                 String(r.totalPoints),
               ])
             )}

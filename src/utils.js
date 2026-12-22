@@ -331,11 +331,11 @@ export function parseTeamLeaderRow(row) {
   try { return decodeURIComponent(raw).trim(); } catch { return raw.trim(); }
 }
 
-export function buildLeaderScoreType({ id = Date.now(), delta = 1, staffName = '', leaderName = 'Leader', note = '' }) {
+export function buildLeaderScoreType({ id = Date.now(), delta = 1, staffName = '', leaderName = 'Leader', note = '', reason = '' }) {
   const cleanDelta = Number(delta) < 0 ? -1 : 1;
   const cleanStaff = encodeURIComponent(String(staffName || '').trim());
   const cleanLeader = encodeURIComponent(String(leaderName || 'Leader').trim());
-  const cleanNote = encodeURIComponent(String(note || '').trim());
+  const cleanNote = encodeURIComponent(String(note || reason || '').trim());
   return `${LEADER_SCORE_PREFIX}${id}:${cleanDelta}:${cleanStaff}:${cleanLeader}:${cleanNote}`;
 }
 
@@ -354,13 +354,16 @@ export function parseLeaderScoreRow(row) {
   try { note = decodeURIComponent(note); } catch {}
   const delta = Number(rawDelta) < 0 ? -1 : 1;
   if (!staffName.trim()) return null;
+  const cleanNote = note.trim();
   return {
     id: String(id || row.id || row.type),
+    timestamp: Number(id) || 0,
     dateKey: row.date_key,
     delta,
     staffName: staffName.trim(),
     leaderName: (leaderName || 'Leader').trim(),
-    note: note.trim(),
+    note: cleanNote,
+    reason: cleanNote,
     rawType: row.type,
     createdAt: row.created_at || null,
   };
@@ -517,9 +520,10 @@ export function computeRichLeaderboard({
     item.totalPoints += row.delta;
     item.feedback.push({
       delta: row.delta,
-      reason: row.note || row.reason || (row.delta > 0 ? 'Worked perfectly' : 'Needs improvement'),
+      reason: row.note || row.reason || '—',
       leaderName: row.leaderName || 'Team Leader',
       dateKey: dk,
+      timestamp: row.timestamp || 0,
       rawType: row.rawType,
     });
   });
@@ -528,7 +532,7 @@ export function computeRichLeaderboard({
     .map((item) => {
       const positive = item.routinePoints + item.leaderPositive;
       const evaluated = item.routinePoints + item.routineUnverified + item.leaderPositive + item.leaderDeductions;
-      const accuracy = evaluated > 0 ? Math.round((positive / evaluated) * 100) : 100;
+      const accuracy = evaluated > 0 ? Math.round((positive / evaluated) * 100) : null;
       const shiftCount = Math.max(1, item.shiftDates.size);
       const ptsPerShift = Number((item.totalPoints / shiftCount).toFixed(1));
       const sortedDates = Array.from(item.shiftDates).sort().reverse();
@@ -548,11 +552,11 @@ export function computeRichLeaderboard({
         accuracy,
         ptsPerShift,
         streak,
-        latestShift: item.latestShift || 'Assigned Shift',
-        feedback: item.feedback,
+        latestShift: item.latestShift || '',
+        feedback: item.feedback.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)),
       };
     })
-    .sort((a, b) => b.totalPoints - a.totalPoints || b.accuracy - a.accuracy || a.staff.localeCompare(b.staff));
+    .sort((a, b) => b.totalPoints - a.totalPoints || (b.accuracy ?? -1) - (a.accuracy ?? -1) || a.staff.localeCompare(b.staff));
 }
 
 export function playNotificationSound() {
