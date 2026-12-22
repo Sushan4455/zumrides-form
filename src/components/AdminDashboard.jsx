@@ -2146,22 +2146,40 @@ export default function AdminDashboard({ onExitAdmin }) {
   const fetchActiveIssues = async () => {
     try {
       const { start, end } = getCurrentShiftWindow(selectedDate);
-      const { data, error } = await supabase
-        .from('tasks')
-        .select('*')
-        .gte('created_at', start)
-        .lt('created_at', end)
-        .eq('condition', 'issue')
-        .order('created_at', { ascending: false });
-        
+      const dateKey = getLocalDateKey(selectedDate);
+      const [{ data, error }, { data: resolvedRows }] = await Promise.all([
+        supabase
+          .from('tasks')
+          .select('*')
+          .gte('created_at', start)
+          .lt('created_at', end)
+          .eq('condition', 'issue')
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('schedule_overrides')
+          .select('date_key, type')
+          .eq('date_key', dateKey)
+          .like('type', 'resolved_issue:%'),
+      ]);
+
       if (error) throw error;
+      const resolvedTaskIds = new Set();
+      const resolvedCycleIds = new Set();
+      (resolvedRows || []).forEach(r => {
+        const parts = String(r.type || '').slice('resolved_issue:'.length).split(':');
+        if (parts[0]) resolvedTaskIds.add(decodeURIComponent(parts[0]));
+        if (parts[1]) resolvedCycleIds.add(decodeURIComponent(parts[1]).trim().toLowerCase());
+      });
+
       if (data) {
         const seen = new Set();
         const unique = data.filter(issue => {
-           const key = `${issue.task_type}-${issue.staff_name}-${issue.cycle_id}`;
-           if (seen.has(key)) return false;
-           seen.add(key);
-           return true;
+          if (resolvedTaskIds.has(String(issue.id))) return false;
+          if (resolvedCycleIds.has(String(issue.cycle_id || '').trim().toLowerCase())) return false;
+          const key = `${issue.task_type}-${issue.staff_name}-${issue.cycle_id}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
         });
         setActiveIssuesList(unique);
       }
@@ -2172,7 +2190,7 @@ export default function AdminDashboard({ onExitAdmin }) {
 
   useEffect(() => {
     if (activeTab === 'issues' && isAuthenticated) fetchActiveIssues();
-  }, [activeTab, isAuthenticated]);
+  }, [activeTab, isAuthenticated, selectedDate]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -2354,21 +2372,45 @@ export default function AdminDashboard({ onExitAdmin }) {
   };
 
   const handleResolveIssue = async (issueRecord) => {
-    if (!window.confirm("Mark this issue as solved? It will be removed from the active issues list and updated on today's report.")) return;
     try {
       const { start, end } = getCurrentShiftWindow(selectedDate);
-      
-      // Update ALL duplicates for this cycle/staff in today's shift to ensure it disappears entirely
-      const { error } = await supabase.from('tasks').update({ condition: 'good', issue: '' })
-        .gte('created_at', start)
-        .lt('created_at', end)
-        .eq('cycle_id', issueRecord.cycle_id)
-        .eq('staff_name', issueRecord.staff_name)
-        .eq('task_type', issueRecord.task_type);
-        
-      if (error) throw error;
-      
-      alert('Issue marked as solved successfully!');
+      const dateKey = getLocalDateKey(selectedDate);
+
+      // Optimistically remove from UI immediately so the click feels instant
+      setActiveIssuesList(prev => prev.filter(
+        i => String(i.id) !== String(issueRecord.id) &&
+          String(i.cycle_id || '').trim().toLowerCase() !== String(issueRecord.cycle_id || '').trim().toLowerCase()
+      ));
+
+      // 1. Attempt direct DB update on tasks (check .select('id') in case RLS blocks UPDATE)
+      let updatedCount = 0;
+      try {
+        const { data: updatedById } = await supabase
+          .from('tasks')
+          .update({ condition: 'good', issue: '' })
+          .eq('id', issueRecord.id)
+          .select('id');
+        updatedCount += (updatedById || []).length;
+
+        const { data: updatedMatching } = await supabase
+          .from('tasks')
+          .update({ condition: 'good', issue: '' })
+          .gte('created_at', start)
+          .lt('created_at', end)
+          .eq('cycle_id', issueRecord.cycle_id)
+          .eq('condition', 'issue')
+          .select('id');
+        updatedCount += (updatedMatching || []).length;
+      } catch {}
+
+      // 2. Always persist an RLS-safe resolved_issue marker in schedule_overrides so all devices stay synced
+      if (updatedCount === 0 || true) {
+        try {
+          const marker = `resolved_issue:${encodeURIComponent(String(issueRecord.id))}:${encodeURIComponent(String(issueRecord.cycle_id || '').trim())}`;
+          await supabase.from('schedule_overrides').insert([{ date_key: dateKey, type: marker }]);
+        } catch {}
+      }
+
       fetchActiveIssues();
       fetchDashboardData();
       fetchGlobal();

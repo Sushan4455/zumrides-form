@@ -319,6 +319,22 @@ export function parseJournalRow(row) {
 export const LEADER_SCORE_PREFIX = 'leader_score:';
 export const TEAM_LEADER_SETTING_PREFIX = 'setting:team_leader:';
 export const LEADERBOARD_RESET_PREFIX = 'setting:leaderboard_reset:';
+export const RESOLVED_ISSUE_PREFIX = 'resolved_issue:';
+
+export function buildResolvedIssueType(taskId, cycleId = '') {
+  return `${RESOLVED_ISSUE_PREFIX}${encodeURIComponent(String(taskId || ''))}:${encodeURIComponent(String(cycleId || '').trim())}`;
+}
+
+export function parseResolvedIssueRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(RESOLVED_ISSUE_PREFIX)) return null;
+  const parts = row.type.slice(RESOLVED_ISSUE_PREFIX.length).split(':');
+  if (parts.length < 1) return null;
+  let taskId = parts[0] || '';
+  let cycleId = parts[1] || '';
+  try { taskId = decodeURIComponent(taskId); } catch {}
+  try { cycleId = decodeURIComponent(cycleId); } catch {}
+  return { taskId: String(taskId), cycleId: String(cycleId), dateKey: row.date_key };
+}
 
 export function buildLeaderboardResetType(ts = Date.now()) {
   return `${LEADERBOARD_RESET_PREFIX}${ts}`;

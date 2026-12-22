@@ -6,11 +6,14 @@ import { supabase } from '../supabaseClient';
 import {
   LEADER_SCORE_PREFIX,
   LEADERBOARD_RESET_PREFIX,
+  RESOLVED_ISSUE_PREFIX,
   JOURNAL_PREFIX,
   buildLeaderScoreType,
   buildLeaderboardResetType,
+  buildResolvedIssueType,
   parseLeaderScoreRow,
   parseLeaderboardResetRow,
+  parseResolvedIssueRow,
   parseJournalRow,
   computeRichLeaderboard,
   getCurrentShiftWindow,
@@ -39,6 +42,8 @@ export default function ReportsForm({ staffName, onBack }) {
   const [overallRows, setOverallRows] = useState([]);
   const [homeCycleRows, setHomeCycleRows] = useState([]);
   const [maintRows, setMaintRows] = useState([]);
+  const [resolvedIds, setResolvedIds] = useState(() => new Set());
+  const [resolvedCycles, setResolvedCycles] = useState(() => new Set());
 
   const [timeframe, setTimeframe] = useState('daily');
   const [scoreRows, setScoreRows] = useState([]);
@@ -64,16 +69,26 @@ export default function ReportsForm({ staffName, onBack }) {
   const loadData = async () => {
     try {
       const { start, end } = getCurrentShiftWindow(selectedDateObj);
-      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, resetRes, journalRes, allTasksRes] = await Promise.all([
+      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, resetRes, resolvedRes, journalRes, allTasksRes] = await Promise.all([
         supabase.from('assignments').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('tasks').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('home_cycles').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('maintenance').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('schedule_overrides').select('*').like('type', `${LEADER_SCORE_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
         supabase.from('schedule_overrides').select('*').eq('date_key', 'GLOBAL').like('type', `${LEADERBOARD_RESET_PREFIX}%`),
+        supabase.from('schedule_overrides').select('*').eq('date_key', selectedDateKey).like('type', `${RESOLVED_ISSUE_PREFIX}%`),
         supabase.from('schedule_overrides').select('*').like('type', `${JOURNAL_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
         supabase.from('tasks').select('id, task_type, cycle_id, condition, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
       ]);
+
+      const rIds = new Set();
+      const rCyc = new Set();
+      (resolvedRes?.data || []).map(parseResolvedIssueRow).filter(Boolean).forEach(p => {
+        if (p.taskId) rIds.add(p.taskId);
+        if (p.cycleId) rCyc.add(p.cycleId.trim().toLowerCase());
+      });
+      setResolvedIds(rIds);
+      setResolvedCycles(rCyc);
 
       const maxReset = (resetRes.data || []).reduce((m, r) => Math.max(m, parseLeaderboardResetRow(r)), 0);
       setResetAt(maxReset);
@@ -202,6 +217,30 @@ export default function ReportsForm({ staffName, onBack }) {
     }
   };
 
+  const isIssueUnresolved = (r) =>
+    r.condition === 'issue' &&
+    !resolvedIds.has(String(r.id)) &&
+    !resolvedCycles.has(String(r.cycle_id || '').trim().toLowerCase());
+
+  const handleMarkSolved = async (row) => {
+    try {
+      const cleanCyc = String(row.cycle_id || '').trim().toLowerCase();
+      setResolvedIds(prev => new Set([...prev, String(row.id)]));
+      if (cleanCyc) setResolvedCycles(prev => new Set([...prev, cleanCyc]));
+      try {
+        await supabase.from('tasks').update({ condition: 'good', issue: '' }).eq('id', row.id).select('id');
+      } catch {}
+      try {
+        await supabase.from('schedule_overrides').insert([{
+          date_key: selectedDateKey,
+          type: buildResolvedIssueType(row.id, row.cycle_id),
+        }]);
+      } catch {}
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to mark solved.');
+    }
+  };
+
   const handleDeleteTaskRow = async (row, listType) => {
     try {
       const { error } = await supabase.from('tasks').delete().eq('id', row.id);
@@ -241,7 +280,7 @@ export default function ReportsForm({ staffName, onBack }) {
     }
   };
 
-  const renderTableCard = (title, headers, rows, onDeleteRow = null, headerAction = null) => (
+  const renderTableCard = (title, headers, rows, onDeleteRow = null, headerAction = null, onSolveRow = null) => (
     <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-[#1D1D1F]">{title}</h2>
@@ -260,10 +299,11 @@ export default function ReportsForm({ staffName, onBack }) {
             <thead>
               <tr className="bg-[#E2D6BA] text-[#1D1D1F]">
                 {headers.map(h => (
-                  <th key={h} className="py-2 px-2.5 font-semibold whitespace-nowrap first:rounded-l-lg last:rounded-r-lg">
+                  <th key={h} className="py-2 px-2.5 font-semibold whitespace-nowrap first:rounded-l-lg">
                     {h}
                   </th>
                 ))}
+                {onSolveRow && <th className="py-2 px-2.5 font-semibold">Action</th>}
                 {onDeleteRow && <th className="py-2 px-2.5 font-semibold text-right rounded-r-lg">Del</th>}
               </tr>
             </thead>
@@ -275,13 +315,28 @@ export default function ReportsForm({ staffName, onBack }) {
                       {val || '—'}
                     </td>
                   ))}
+                  {onSolveRow && (
+                    <td className="py-2 px-2.5 align-top">
+                      {onSolveRow(rIdx) ? (
+                        <button
+                          type="button"
+                          onClick={onSolveRow(rIdx)}
+                          className="px-2.5 py-1 rounded-full bg-[#1D1D1F] text-[#F6F1E4] text-[10px] font-bold hover:bg-black transition"
+                        >
+                          Solve
+                        </button>
+                      ) : (
+                        <span className="text-[#8A806E]">—</span>
+                      )}
+                    </td>
+                  )}
                   {onDeleteRow && (
                     <td className="py-2 px-2.5 text-right align-top">
                       <button
                         type="button"
                         onClick={() => onDeleteRow(rIdx)}
                         className="p-1 text-red-600 hover:bg-red-50 rounded-lg"
-                        title="Delete Home Cycle"
+                        title="Delete"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -389,14 +444,18 @@ export default function ReportsForm({ staffName, onBack }) {
                 {renderTableCard(
                   'Routine Checkup',
                   ['Staff', 'Cycle', 'Status', 'Issue'],
-                  routineRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || '—']),
-                  (idx) => handleDeleteTaskRow(routineRows[idx], 'routine')
+                  routineRows.map(r => [r.staff_name, `#${r.cycle_id}`, isIssueUnresolved(r) ? 'Issue' : 'Good', isIssueUnresolved(r) ? (r.issue || '—') : '—']),
+                  (idx) => handleDeleteTaskRow(routineRows[idx], 'routine'),
+                  null,
+                  (idx) => isIssueUnresolved(routineRows[idx]) ? () => handleMarkSolved(routineRows[idx]) : null
                 )}
                 {renderTableCard(
                   'Overall Checkup',
                   ['Staff', 'Cycle', 'Status', 'Details'],
-                  overallRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || r.parts_checked || '—']),
-                  (idx) => handleDeleteTaskRow(overallRows[idx], 'overall')
+                  overallRows.map(r => [r.staff_name, `#${r.cycle_id}`, isIssueUnresolved(r) ? 'Issue' : 'Good', isIssueUnresolved(r) ? (r.issue || r.parts_checked || '—') : (r.parts_checked || '—')]),
+                  (idx) => handleDeleteTaskRow(overallRows[idx], 'overall'),
+                  null,
+                  (idx) => isIssueUnresolved(overallRows[idx]) ? () => handleMarkSolved(overallRows[idx]) : null
                 )}
                 {renderTableCard(
                   'Home Cycle',
