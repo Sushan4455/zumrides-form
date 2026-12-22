@@ -635,7 +635,7 @@ Important:
 export const polishJournalEntryWithAI = async (rawEntry) => {
   const cleanInput = String(rawEntry || '').trim();
   if (!cleanInput) return cleanInput;
-  const apiKey = await getActiveGeminiKey();
+  const apiKey = getStoredGeminiApiKey();
   if (!apiKey) return cleanInput;
 
   const prompt = `You are an operations editor for Zum Rides (an e-bike / cycle fleet operations team in Nepal).
@@ -661,7 +661,7 @@ ${cleanInput}`;
 export const polishIndividualStaffSummaryWithAI = async (staffLines) => {
   const lines = Array.isArray(staffLines) ? staffLines.filter(Boolean) : [];
   if (lines.length === 0) return '';
-  const apiKey = await getActiveGeminiKey();
+  const apiKey = getStoredGeminiApiKey();
   if (!apiKey) {
     throw new Error('Gemini API key is not configured. Please add your Gemini API key in AI Assistant settings.');
   }
