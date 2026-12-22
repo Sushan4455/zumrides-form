@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, RefreshCw, CheckCircle2, MinusCircle, ShieldCheck, Sparkles, Trophy, FileSpreadsheet
+  ArrowLeft, RefreshCw, CheckCircle2, MinusCircle, ShieldCheck, Sparkles, Trophy, FileSpreadsheet, Trash2
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import {
@@ -140,7 +140,25 @@ export default function ReportsForm({ staffName, onBack }) {
     }
   };
 
-  const renderTableCard = (title, headers, rows) => (
+  const handleDeleteHomeCycle = async (row) => {
+    try {
+      const { error } = await supabase.from('home_cycles').delete().eq('id', row.id);
+      if (error) throw error;
+      if (row.home_cycle_id) {
+        try {
+          await supabase
+            .from('schedule_overrides')
+            .delete()
+            .like('type', `key_taken:${encodeURIComponent(String(row.home_cycle_id).trim())}:%`);
+        } catch {}
+      }
+      setHomeCycleRows(prev => prev.filter(r => r.id !== row.id));
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to delete home cycle.');
+    }
+  };
+
+  const renderTableCard = (title, headers, rows, onDeleteRow = null) => (
     <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-[#1D1D1F]">{title}</h2>
@@ -160,6 +178,7 @@ export default function ReportsForm({ staffName, onBack }) {
                     {h}
                   </th>
                 ))}
+                {onDeleteRow && <th className="py-2 px-2.5 font-semibold text-right rounded-r-lg">Del</th>}
               </tr>
             </thead>
             <tbody>
@@ -170,6 +189,18 @@ export default function ReportsForm({ staffName, onBack }) {
                       {val || '—'}
                     </td>
                   ))}
+                  {onDeleteRow && (
+                    <td className="py-2 px-2.5 text-right align-top">
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRow(rIdx)}
+                        className="p-1 text-red-600 hover:bg-red-50 rounded-lg"
+                        title="Delete Home Cycle"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -273,7 +304,8 @@ export default function ReportsForm({ staffName, onBack }) {
                     r.old_battery_id || r.new_battery_id || '—',
                     r.key_status === 'key_taken' ? 'Taken' : r.key_status === 'key_placed' ? 'Placed' : '—',
                     (r.in_percentage || r.out_percentage) ? `${r.in_percentage || '—'} / ${r.out_percentage || '—'}` : '—',
-                  ])
+                  ]),
+                  (idx) => handleDeleteHomeCycle(homeCycleRows[idx])
                 )}
                 {renderTableCard(
                   'Maintenance',
