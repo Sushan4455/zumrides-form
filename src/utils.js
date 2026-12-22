@@ -313,6 +313,81 @@ export function parseJournalRow(row) {
   };
 }
 
+// ==========================================
+// Top Leadership / Gamified Scoreboard
+// ==========================================
+export const LEADER_SCORE_PREFIX = 'leader_score:';
+export const TEAM_LEADER_SETTING_PREFIX = 'setting:team_leader:';
+
+export function buildTeamLeaderType(leaderName = '') {
+  return `${TEAM_LEADER_SETTING_PREFIX}${encodeURIComponent(String(leaderName || '').trim())}`;
+}
+
+export function parseTeamLeaderRow(row) {
+  if (!row || row.date_key !== 'GLOBAL' || typeof row.type !== 'string' || !row.type.startsWith(TEAM_LEADER_SETTING_PREFIX)) {
+    return null;
+  }
+  const raw = row.type.slice(TEAM_LEADER_SETTING_PREFIX.length);
+  try { return decodeURIComponent(raw).trim(); } catch { return raw.trim(); }
+}
+
+export function buildLeaderScoreType({ id = Date.now(), delta = 1, staffName = '', leaderName = 'Leader', note = '' }) {
+  const cleanDelta = Number(delta) < 0 ? -1 : 1;
+  const cleanStaff = encodeURIComponent(String(staffName || '').trim());
+  const cleanLeader = encodeURIComponent(String(leaderName || 'Leader').trim());
+  const cleanNote = encodeURIComponent(String(note || '').trim());
+  return `${LEADER_SCORE_PREFIX}${id}:${cleanDelta}:${cleanStaff}:${cleanLeader}:${cleanNote}`;
+}
+
+export function parseLeaderScoreRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(LEADER_SCORE_PREFIX)) {
+    return null;
+  }
+  const parts = row.type.slice(LEADER_SCORE_PREFIX.length).split(':');
+  if (parts.length < 5) return null;
+  const [id, rawDelta, rawStaff, rawLeader, ...noteParts] = parts;
+  let staffName = rawStaff;
+  let leaderName = rawLeader;
+  let note = noteParts.join(':');
+  try { staffName = decodeURIComponent(rawStaff); } catch {}
+  try { leaderName = decodeURIComponent(rawLeader); } catch {}
+  try { note = decodeURIComponent(note); } catch {}
+  const delta = Number(rawDelta) < 0 ? -1 : 1;
+  if (!staffName.trim()) return null;
+  return {
+    id: String(id || row.id || row.type),
+    dateKey: row.date_key,
+    delta,
+    staffName: staffName.trim(),
+    leaderName: (leaderName || 'Leader').trim(),
+    note: note.trim(),
+    rawType: row.type,
+    createdAt: row.created_at || null,
+  };
+}
+
+export function computeLeaderboard(scoreRows = [], baseStaff = [], todayKey = getLocalDateKey()) {
+  const map = new Map();
+  const ensure = (name) => {
+    const clean = String(name || '').trim();
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, { staff: clean, totalPoints: 0, todayDelta: 0, latestNote: '' });
+    }
+    return map.get(key);
+  };
+  baseStaff.forEach(ensure);
+  scoreRows.forEach((r) => {
+    const item = ensure(r.staffName);
+    if (!item) return;
+    item.totalPoints += r.delta;
+    if (r.dateKey === todayKey) item.todayDelta += r.delta;
+    if (r.note) item.latestNote = r.note;
+  });
+  return Array.from(map.values()).sort((a, b) => b.totalPoints - a.totalPoints || a.staff.localeCompare(b.staff));
+}
+
 export function playNotificationSound() {
   try {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {

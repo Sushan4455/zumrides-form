@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X, BookOpen } from "lucide-react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X, BookOpen, Trophy } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
 import JournalForm from "./components/JournalForm";
+import LeaderboardForm from "./components/LeaderboardForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -15,6 +16,7 @@ import {
   saveLocalKeyReminders,
   removeLocalKeyReminderByKey,
   parseAdminNotifyRow,
+  parseTeamLeaderRow,
   playNotificationSound,
   unlockNotificationAudio,
   PUSH_SUB_PREFIX,
@@ -43,6 +45,7 @@ function App() {
   const [resolvingKeyId, setResolvingKeyId] = useState(null);
   const [keyNoticeMsg, setKeyNoticeMsg] = useState('');
   const [adminNotices, setAdminNotices] = useState([]);
+  const [assignedTeamLeader, setAssignedTeamLeader] = useState('');
   const [pushStatus, setPushStatus] = useState(() => {
     if (typeof window === 'undefined' || !('Notification' in window) || !('PushManager' in window) || !('serviceWorker' in navigator)) {
       return 'unsupported';
@@ -251,6 +254,9 @@ function App() {
               .map(parseAdminNotifyRow)
               .filter(n => n && (n.dateKey === todayKey || n.dateKey === 'GLOBAL'));
             setAdminNotices(parsedNotices);
+
+            const leaderRow = data.find(d => parseTeamLeaderRow(d) !== null);
+            setAssignedTeamLeader(leaderRow ? parseTeamLeaderRow(leaderRow) : '');
           }
         } catch (e) {
           console.log('Error fetching postponements:', e);
@@ -355,6 +361,8 @@ function App() {
         <div className="w-full max-w-md bg-transparent py-1 sm:py-4">
           {selectedTask === 'feedback' ? (
             <FeedbackForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'leaderboard' ? (
+            <LeaderboardForm staffName={staffName} assignedTeamLeader={assignedTeamLeader} onBack={() => setSelectedTask(null)} />
           ) : selectedTask === 'journal' ? (
             <JournalForm
               staffName={staffName}
@@ -385,6 +393,7 @@ function App() {
   const toolForms = [
     { key: 'offline_cycles', label: 'Offline Cycles', icon: WifiOff, task: 'offline_cycles', isPrimary: true },
     { key: 'journal', label: 'Daily Journal', icon: BookOpen, task: 'journal', isPrimary: false },
+    { key: 'leaderboard', label: 'Top Leadership', icon: Trophy, task: 'leaderboard', isPrimary: false },
     { key: 'feedback', label: 'Cycle Feedback', icon: MessageSquare, task: 'feedback', isPrimary: false }
   ].filter(form => !hiddenForms[form.key]);
 
@@ -419,16 +428,16 @@ function App() {
           {visibleAdminNotices.length > 0 && (
             <div className="flex flex-col gap-2">
               {visibleAdminNotices.map((notice) => (
-                <div key={`${notice.dateKey}::${notice.rawType}`} className="rounded-2xl bg-white border border-gray-200/80 px-4 py-3 flex items-center justify-between gap-3">
+                <div key={`${notice.dateKey}::${notice.rawType}`} className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] px-4 py-3 flex items-center justify-between gap-3">
                   <div className="flex items-start gap-2.5 min-w-0">
-                    <div className="mt-0.5 text-gray-500 shrink-0">
+                    <div className="mt-0.5 text-[#4F493C] shrink-0">
                       {notice.category === 'key_place' ? <KeyRound size={15} /> : <BellRing size={15} />}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium text-gray-400">
+                      <div className="text-[11px] font-medium text-[#4F493C]">
                         {notice.category === 'key_place' ? 'Key Place' : notice.category === 'journal' ? 'Daily Journal' : 'Home Cycle'}
                       </div>
-                      <p className="text-sm font-medium text-gray-900 leading-snug">{notice.message}</p>
+                      <p className="text-sm font-medium text-[#1D1D1F] leading-snug">{notice.message}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -439,7 +448,7 @@ function App() {
                           handleDismissAdminNotice(notice);
                           setSelectedTask(notice.category === 'journal' ? 'journal' : 'home_cycle');
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-gray-900 text-white text-xs font-medium hover:bg-black transition"
+                        className="px-3 py-1.5 rounded-xl bg-[#1D1D1F] text-[#F6F1E4] text-xs font-medium hover:bg-[#2C2C2E] transition"
                       >
                         Open
                       </button>
@@ -447,7 +456,7 @@ function App() {
                     <button
                       type="button"
                       onClick={() => handleDismissAdminNotice(notice)}
-                      className="px-2.5 py-1.5 rounded-xl bg-gray-100 text-gray-600 text-xs font-medium hover:bg-gray-200 transition"
+                      className="px-2.5 py-1.5 rounded-xl bg-[#E2D6BA] text-[#4F493C] text-xs font-medium hover:bg-[#DBD0B4] transition"
                     >
                       Done
                     </button>
@@ -458,13 +467,13 @@ function App() {
           )}
 
           {sortedPendingKeyReminders.length > 0 && (
-            <div className="rounded-2xl bg-white border border-gray-200/80 p-3.5">
+            <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-3.5">
               <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
-                  <KeyRound size={13} className="text-gray-400" />
+                <div className="flex items-center gap-1.5 text-xs font-medium text-[#4F493C]">
+                  <KeyRound size={13} className="text-[#4F493C]" />
                   <span>Check Key Place</span>
                 </div>
-                <span className="text-[11px] font-medium text-gray-400">
+                <span className="font-mono text-[11px] font-medium text-[#4F493C]">
                   {sortedPendingKeyReminders.length} pending
                 </span>
               </div>
@@ -473,12 +482,12 @@ function App() {
                 {sortedPendingKeyReminders.map((rem) => {
                   const remKey = `${rem.dateKey}::${rem.rawType}`;
                   return (
-                    <div key={remKey} className="bg-gray-50 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
+                    <div key={remKey} className="bg-[#E2D6BA]/60 rounded-xl px-3 py-2.5 flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-sm font-medium text-gray-900 truncate">
+                        <div className="text-sm font-medium text-[#1D1D1F] truncate">
                           Cycle #{rem.cycleId}
                         </div>
-                        <p className="text-xs text-gray-400 truncate">
+                        <p className="text-xs text-[#4F493C] truncate">
                           {formatDateKeyLabel(rem.dateKey)}
                         </p>
                       </div>
@@ -486,7 +495,7 @@ function App() {
                         type="button"
                         disabled={resolvingKeyId === remKey}
                         onClick={() => handleMarkKeyPlaced(rem)}
-                        className="shrink-0 px-3 py-1.5 rounded-xl bg-gray-900 hover:bg-black text-white text-xs font-medium transition active:scale-95 disabled:opacity-50"
+                        className="shrink-0 px-3 py-1.5 rounded-xl bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] text-xs font-medium transition active:scale-95 disabled:opacity-50"
                       >
                         {resolvingKeyId === remKey ? 'Saving...' : 'Key Placed'}
                       </button>

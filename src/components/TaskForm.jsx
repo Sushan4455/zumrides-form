@@ -841,7 +841,9 @@ export default function TaskForm({ taskType, staffName, onBack }) {
         if (brokenCycles.length > 0) sheetWrites.push(saveToSheet(brokenCycles, SHEETS_MAINTENANCE_URL));
       }
 
-      await Promise.all([saveToSupabase(), ...sheetWrites]);
+      await saveToSupabase();
+      // Sync to Google Sheets in background so UI responds immediately
+      Promise.allSettled(sheetWrites).catch(() => {});
 
       // Step 4: Show success only after both storage systems finish.
       if (taskType === 'home_cycle') {
@@ -865,7 +867,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
         try { localStorage.removeItem(`zum_draft_${taskType}`); } catch {}
         setCycles([getEmptyCycleRow(taskType)]);
       }
-      setTimeout(() => onBack(), 1400);
+      setTimeout(() => onBack(), 700);
 
     } catch (err) {
       console.error(err);

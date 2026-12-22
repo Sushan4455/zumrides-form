@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
-import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX, parseJournalRow, JOURNAL_PREFIX } from '../utils';
+import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX, parseJournalRow, JOURNAL_PREFIX, buildTeamLeaderType, parseTeamLeaderRow, TEAM_LEADER_SETTING_PREFIX } from '../utils';
 import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
@@ -123,6 +123,8 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [sendingNotify, setSendingNotify] = useState(false);
   const [notifyStatusMsg, setNotifyStatusMsg] = useState('');
   const [journalEntries, setJournalEntries] = useState([]);
+  const [teamLeaderInput, setTeamLeaderInput] = useState('');
+  const [teamLeaderMsg, setTeamLeaderMsg] = useState('');
   const [recentAssignmentDates, setRecentAssignmentDates] = useState([]);
   const [currentAssignments, setCurrentAssignments] = useState(() => {
     return getStoredAssignments(getLocalDateKey());
@@ -263,6 +265,8 @@ export default function AdminDashboard({ onExitAdmin }) {
       const { data, error } = await supabase.from('schedule_overrides').select('*');
       if (error && error.code !== '42P01') throw error;
       if (data) {
+        const leaderRow = data.find(d => parseTeamLeaderRow(d) !== null);
+        if (leaderRow) setTeamLeaderInput(parseTeamLeaderRow(leaderRow) || '');
         const st = data.filter(d => d.type === 'station').map(d => d.date_key);
         const ov = data.filter(d => d.type === 'overall').map(d => d.date_key);
         const manualSt = {};
@@ -945,7 +949,7 @@ export default function AdminDashboard({ onExitAdmin }) {
             const staff = row.staff_name || 'Staff';
             if (!result.routine[staff]) result.routine[staff] = [];
             result.routine[staff].push(row);
-          } else if (row.task_type === 'Pre-Task Check') {
+          } else if (row.task_type === 'Pre-Task Check' || row.task_type === 'Pre-Task Cross Check') {
             const staff = row.staff_name || 'Staff';
             if (!result.pretask[staff]) result.pretask[staff] = [];
             result.pretask[staff].push(row);
@@ -1028,8 +1032,14 @@ export default function AdminDashboard({ onExitAdmin }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance' }, () => {
         if (!isTypingInReport()) fetchDashboardData();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'battery_tests' }, () => {
+        if (!isTypingInReport()) fetchDashboardData();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_overrides' }, () => {
-        if (!isTypingInReport()) fetchReportSyncFromSupabase();
+        if (!isTypingInReport()) {
+          fetchReportSyncFromSupabase();
+          fetchDashboardData();
+        }
       })
       .subscribe();
 
@@ -2258,6 +2268,28 @@ export default function AdminDashboard({ onExitAdmin }) {
     } catch {}
   };
 
+  const handleSaveTeamLeader = async (e) => {
+    if (e) e.preventDefault();
+    const clean = teamLeaderInput.trim();
+    try {
+      await supabase
+        .from('schedule_overrides')
+        .delete()
+        .eq('date_key', 'GLOBAL')
+        .like('type', `${TEAM_LEADER_SETTING_PREFIX}%`);
+      if (clean) {
+        const { error } = await supabase
+          .from('schedule_overrides')
+          .insert([{ date_key: 'GLOBAL', type: buildTeamLeaderType(clean) }]);
+        if (error) throw error;
+      }
+      setTeamLeaderMsg(clean ? `✅ Team Leader set to ${clean}` : '✅ Team Leader cleared');
+      setTimeout(() => setTeamLeaderMsg(''), 3000);
+    } catch (err) {
+      setTeamLeaderMsg('❌ ' + (err?.message || 'Failed to save Team Leader'));
+    }
+  };
+
   const handleDeleteRecord = async (table, id) => {
     if (!window.confirm(`Are you sure you want to delete this record from ${table}? This cannot be undone.`)) return;
     
@@ -2777,7 +2809,7 @@ export default function AdminDashboard({ onExitAdmin }) {
   const reportAssignmentRows = Object.entries(currentAssignments || {});
 
   return (
-    <div className="flex h-screen print:h-auto w-full bg-[#F5F5F7] print:bg-white font-sans antialiased text-[#1D1D1F] overflow-hidden print:overflow-visible print:block relative">
+    <div className="flex h-screen print:h-auto w-full bg-[#EAE0C8] print:bg-white font-sans antialiased text-[#1D1D1F] overflow-hidden print:overflow-visible print:block relative">
       {/* Mobile Drawer Backdrop */}
       {isMobileMenuOpen && (
         <div 
@@ -2786,22 +2818,22 @@ export default function AdminDashboard({ onExitAdmin }) {
         />
       )}
 
-      {/* Mobile Slide-Over Drawer (Apple iPadOS Sidebar Style) */}
-      <div className={`fixed top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-[#FBFBFD]/95 backdrop-blur-2xl border-r border-black/[0.06] z-50 flex flex-col transition-transform duration-300 ease-in-out md:hidden print:hidden ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="px-5 py-4 flex items-center justify-between border-b border-black/[0.06]">
+      {/* Mobile Slide-Over Drawer */}
+      <div className={`fixed top-0 bottom-0 left-0 w-72 max-w-[85vw] bg-[#F6F1E4]/95 backdrop-blur-2xl border-r border-[#CFC2A3] z-50 flex flex-col transition-transform duration-300 ease-in-out md:hidden print:hidden ${isMobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div className="px-5 py-4 flex items-center justify-between border-b border-[#CFC2A3]">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-[#1D1D1F] text-white flex items-center justify-center rounded-[11px] font-semibold text-sm">
+            <div className="w-9 h-9 bg-[#1D1D1F] text-[#F6F1E4] flex items-center justify-center rounded-[11px] font-semibold text-sm">
               Z
             </div>
             <div>
               <div className="text-[13px] font-semibold tracking-tight text-[#1D1D1F]">Zum Operations</div>
-              <div className="text-[11px] text-[#86868B]">Admin Console</div>
+              <div className="text-[11px] text-[#4F493C]">Admin Console</div>
             </div>
           </div>
           <button 
             type="button" 
             onClick={() => setIsMobileMenuOpen(false)} 
-            className="p-1.5 rounded-full text-[#86868B] hover:text-[#1D1D1F] hover:bg-black/[0.05] active:scale-95 transition"
+            className="p-1.5 rounded-full text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4] active:scale-95 transition"
             aria-label="Close menu"
           >
             <X size={18} />
@@ -2809,130 +2841,130 @@ export default function AdminDashboard({ onExitAdmin }) {
         </div>
         
         <div className="p-3.5 flex-1 overflow-y-auto">
-          <div className="px-2.5 text-[10px] text-[#86868B] mb-2 uppercase tracking-wider font-semibold">Workspace</div>
+          <div className="px-2.5 text-[10px] text-[#4F493C] mb-2 uppercase tracking-wider font-semibold">Workspace</div>
           <nav className="flex flex-col gap-1">
             <button 
               onClick={() => { setActiveTab('reports'); setIsMobileMenuOpen(false); }}
-              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'reports' ? 'text-[#1D1D1F] bg-white font-semibold border border-black/[0.06]' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'reports' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <ClipboardList size={17} strokeWidth={1.8} /> Daily Reports
             </button>
             <button 
               onClick={() => { setActiveTab('assign'); setIsMobileMenuOpen(false); }}
-              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'assign' ? 'text-[#1D1D1F] bg-white font-semibold border border-black/[0.06]' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'assign' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Users size={17} strokeWidth={1.8} /> Assign Cycles
             </button>
             <button 
               onClick={() => { setActiveTab('manage_data'); setIsMobileMenuOpen(false); }}
-              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'manage_data' ? 'text-[#1D1D1F] bg-white font-semibold border border-black/[0.06]' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'manage_data' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Database size={17} strokeWidth={1.8} /> Master Archive
             </button>
             <button 
               onClick={() => { setActiveTab('issues'); setIsMobileMenuOpen(false); }}
-              className={`flex items-center justify-between px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'issues' ? 'text-[#1D1D1F] bg-white font-semibold border border-black/[0.06]' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center justify-between px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'issues' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <span className="flex items-center gap-3">
-                <AlertTriangle size={17} strokeWidth={1.8} className={activeIssuesList.length > 0 ? 'text-[#FF3B30]' : ''} />
+                <AlertTriangle size={17} strokeWidth={1.8} className={activeIssuesList.length > 0 ? 'text-[#B91C1C]' : ''} />
                 <span>Active Issues</span>
               </span>
               {activeIssuesList.length > 0 ? (
-                <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#FF3B30]/10 text-[#FF3B30] font-semibold">{activeIssuesList.length}</span>
+                <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#FEE2E2] text-[#7F1D1D] font-mono font-semibold">{activeIssuesList.length}</span>
               ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF3B30]/70"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#B91C1C]/70"></span>
               )}
             </button>
             <button 
               onClick={() => { setActiveTab('repaired_issues'); setIsMobileMenuOpen(false); }}
-              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'repaired_issues' ? 'text-[#1D1D1F] bg-white font-semibold border border-black/[0.06]' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'repaired_issues' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Wrench size={17} strokeWidth={1.8} /> Repaired & Issues
             </button>
           </nav>
         </div>
-        <div className="p-3.5 border-t border-black/[0.06]">
+        <div className="p-3.5 border-t border-[#CFC2A3]">
           <button
             type="button"
             onClick={() => { setIsMobileMenuOpen(false); if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
-            className="flex items-center gap-2.5 px-3 py-2.5 text-[13px] rounded-xl w-full text-left text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.04] font-medium transition-all"
+            className="flex items-center gap-2.5 px-3 py-2.5 text-[13px] rounded-xl w-full text-left bg-[#E2D6BA] text-[#1D1D1F] border border-[#CFC2A3] font-semibold transition-all"
           >
             <Home size={16} strokeWidth={1.8} /> Staff Form
           </button>
         </div>
       </div>
 
-      {/* Desktop Sidebar (macOS Sonoma / Sequoia Translucent Sidebar) */}
-      <div className="w-60 bg-[#FBFBFD]/90 backdrop-blur-2xl border-r border-black/[0.06] flex flex-col overflow-y-auto hidden md:flex print:hidden shrink-0 select-none">
-        <div className="px-5 py-4 flex items-center gap-3 border-b border-black/[0.05]">
-          <div className="w-9 h-9 bg-[#1D1D1F] text-white flex items-center justify-center rounded-[11px] font-semibold text-sm">
+      {/* Desktop Sidebar */}
+      <div className="w-60 bg-[#F6F1E4]/85 backdrop-blur-2xl border-r border-[#CFC2A3] flex flex-col overflow-y-auto hidden md:flex print:hidden shrink-0 select-none">
+        <div className="px-5 py-4 flex items-center gap-3 border-b border-[#CFC2A3]">
+          <div className="w-9 h-9 bg-[#1D1D1F] text-[#F6F1E4] flex items-center justify-center rounded-[11px] font-semibold text-sm">
             Z
           </div>
           <div>
             <div className="text-[13px] font-semibold tracking-tight text-[#1D1D1F]">Zum Operations</div>
-            <div className="text-[11px] text-[#86868B]">Administrator</div>
+            <div className="text-[11px] text-[#4F493C]">Admin Console</div>
           </div>
         </div>
         
         <div className="p-3.5 flex-1">
           <div className="relative mb-5">
-            <Search className="absolute left-3 top-2.5 text-[#86868B]" size={14} />
+            <Search className="absolute left-3 top-2.5 text-[#4F493C]" size={14} />
             <input
               type="text"
               placeholder="Search"
               value={dataSearch}
               onChange={e => setDataSearch(e.target.value)}
-              className="w-full pl-8 pr-3 py-1.5 bg-black/[0.04] focus:bg-white rounded-xl text-xs text-[#1D1D1F] placeholder:text-[#86868B] border border-transparent focus:border-black/15 outline-none transition-all"
+              className="w-full pl-8 pr-3 py-1.5 bg-[#E2D6BA] focus:bg-[#F6F1E4] rounded-xl text-xs text-[#1D1D1F] placeholder:text-[#4F493C] border border-[#CFC2A3] outline-none transition-all"
             />
           </div>
           
-          <div className="px-2.5 text-[10px] text-[#86868B] mb-1.5 uppercase tracking-wider font-semibold">Workspace</div>
+          <div className="px-2.5 text-[10px] text-[#4F493C] mb-1.5 uppercase tracking-wider font-semibold">Workspace</div>
           <nav className="flex flex-col gap-1">
             <button 
               onClick={() => setActiveTab('reports')}
-              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'reports' ? 'text-[#1D1D1F] bg-white border border-black/[0.06] font-semibold' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'reports' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <ClipboardList size={16} strokeWidth={1.8} /> Daily Reports
             </button>
             <button 
               onClick={() => setActiveTab('assign')}
-              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'assign' ? 'text-[#1D1D1F] bg-white border border-black/[0.06] font-semibold' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'assign' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Users size={16} strokeWidth={1.8} /> Assign Cycles
             </button>
             <button 
               onClick={() => setActiveTab('manage_data')}
-              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'manage_data' ? 'text-[#1D1D1F] bg-white border border-black/[0.06] font-semibold' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'manage_data' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Database size={16} strokeWidth={1.8} /> Master Archive
             </button>
             <button 
               onClick={() => setActiveTab('issues')}
-              className={`flex items-center justify-between px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'issues' ? 'text-[#1D1D1F] bg-white border border-black/[0.06] font-semibold' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center justify-between px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'issues' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <span className="flex items-center gap-2.5">
-                <AlertTriangle size={16} strokeWidth={1.8} className="text-[#FF3B30]" />
+                <AlertTriangle size={16} strokeWidth={1.8} className="text-[#B91C1C]" />
                 <span>Active Issues</span>
               </span>
               {activeIssuesList.length > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[#FF3B30]/10 text-[#FF3B30] font-semibold">{activeIssuesList.length}</span>
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-[#FEE2E2] text-[#7F1D1D] font-mono font-semibold">{activeIssuesList.length}</span>
               ) : (
-                <span className="w-1.5 h-1.5 rounded-full bg-[#FF3B30]"></span>
+                <span className="w-1.5 h-1.5 rounded-full bg-[#B91C1C]"></span>
               )}
             </button>
             <button 
               onClick={() => setActiveTab('repaired_issues')}
-              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'repaired_issues' ? 'text-[#1D1D1F] bg-white border border-black/[0.06] font-semibold' : 'text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.03] font-medium'}`}
+              className={`flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left transition-all ${activeTab === 'repaired_issues' ? 'bg-[#1D1D1F] text-[#F6F1E4] font-semibold' : 'text-[#4F493C] hover:text-[#1D1D1F] hover:bg-[#DBD0B4]/60 font-medium'}`}
             >
               <Wrench size={16} strokeWidth={1.8} /> Repaired & Issues
             </button>
           </nav>
         </div>
-        <div className="p-3.5 border-t border-black/[0.05]">
+        <div className="p-3.5 border-t border-[#CFC2A3]">
           <button
             type="button"
             onClick={() => { if (onExitAdmin) onExitAdmin(); else window.location.href = '/'; }}
-            className="flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left text-[#6E6E73] hover:text-[#1D1D1F] hover:bg-black/[0.04] font-medium transition-all"
+            className="flex items-center gap-2.5 px-3 py-2 text-[13px] rounded-xl w-full text-left bg-[#E2D6BA] text-[#1D1D1F] border border-[#CFC2A3] hover:bg-[#DBD0B4] font-semibold transition-all"
           >
             <Home size={16} strokeWidth={1.8} /> Staff Form
           </button>
@@ -2940,27 +2972,27 @@ export default function AdminDashboard({ onExitAdmin }) {
       </div>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col overflow-hidden print:overflow-visible print:h-auto print:block bg-[#F5F5F7] print:bg-white min-w-0">
-        {/* Top Header (Apple Translucent Navigation Bar) */}
-        <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-black/[0.06] bg-white/80 backdrop-blur-2xl z-10 shrink-0 print:hidden">
+      <div className="flex-1 flex flex-col overflow-hidden print:overflow-visible print:h-auto print:block bg-[#EAE0C8] print:bg-white min-w-0">
+        {/* Top Header */}
+        <div className="px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-[#CFC2A3] bg-[#F6F1E4]/85 backdrop-blur-2xl z-10 shrink-0 print:hidden">
           <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
             <button 
               type="button" 
               onClick={() => setIsMobileMenuOpen(true)} 
-              className="p-2 -ml-2 rounded-xl text-[#1D1D1F] hover:bg-black/[0.04] md:hidden active:scale-95 transition"
+              className="p-2 -ml-2 rounded-xl text-[#1D1D1F] hover:bg-[#DBD0B4]/60 md:hidden active:scale-95 transition"
               aria-label="Open menu"
             >
               <Menu size={20} />
             </button>
             <div>
               <h1 className="text-[17px] sm:text-[19px] font-semibold tracking-tight text-[#1D1D1F] truncate">
-                {activeTab === 'reports' ? 'Daily Operations' : activeTab === 'assign' ? 'Cycle Assignments' : activeTab === 'manage_data' ? 'Master Archive' : activeTab === 'repaired_issues' ? 'Repaired & Issues' : 'Active Issues'}
+                {activeTab === 'reports' ? 'Daily Reports' : activeTab === 'assign' ? 'Assign Cycles' : activeTab === 'manage_data' ? 'Master Archive' : activeTab === 'repaired_issues' ? 'Repaired & Issues' : 'Active Issues'}
               </h1>
             </div>
             <button
               type="button"
               onClick={handleOpenNotifyModal}
-              className="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition shrink-0"
+              className="px-3 py-1.5 rounded-full bg-[#FEF3C7] hover:bg-[#FDE68A] text-[#78350F] border border-[#CFC2A3] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition shrink-0"
               title="Send notification with sound to staff"
             >
               <BellRing size={14} /> <span className="hidden sm:inline">Notify Staff</span>
@@ -2968,9 +3000,9 @@ export default function AdminDashboard({ onExitAdmin }) {
           </div>
           {activeTab === 'reports' && (
             <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center w-full sm:w-auto">
-              <div className="flex-1 sm:flex-initial flex items-center bg-[#F5F5F7] hover:bg-[#EBEBED] border border-black/[0.04] rounded-full px-3.5 py-1.5 gap-2 transition justify-between sm:justify-start">
+              <div className="flex-1 sm:flex-initial flex items-center bg-[#E2D6BA] border border-[#CFC2A3] rounded-full px-3.5 py-1.5 gap-2 transition justify-between sm:justify-start">
                 <div className="flex items-center gap-2 w-full">
-                  <Calendar size={14} className="text-[#6E6E73] shrink-0" />
+                  <Calendar size={14} className="text-[#4F493C] shrink-0" />
                   <input 
                     type="date"
                     value={getLocalDateKey(selectedDate)}
@@ -2980,7 +3012,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                         setSelectedDate(new Date(y, m - 1, d));
                       }
                     }}
-                    className="bg-transparent border-none text-[#1D1D1F] text-xs font-medium outline-none cursor-pointer w-full"
+                    className="bg-transparent border-none text-[#1D1D1F] font-mono text-xs font-medium outline-none cursor-pointer w-full"
                   />
                 </div>
               </div>
@@ -2988,14 +3020,14 @@ export default function AdminDashboard({ onExitAdmin }) {
                 type="button"
                 disabled={isSavingReport}
                 onClick={handleManualSaveReport}
-                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#F5F5F7] hover:bg-[#EBEBED] text-[#1D1D1F] border border-black/[0.06] rounded-full text-xs font-medium transition active:scale-[0.98] disabled:opacity-50"
+                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#F6F1E4] hover:bg-[#E2D6BA] text-[#1D1D1F] border border-[#CFC2A3] rounded-full text-xs font-medium transition active:scale-[0.98] disabled:opacity-50"
               >
-                {isSavingReport ? <Loader2 size={14} className="animate-spin" /> : reportSavedFeedback ? <Check size={14} className="text-emerald-600" /> : <Save size={14} strokeWidth={1.8} />}
+                {isSavingReport ? <Loader2 size={14} className="animate-spin" /> : reportSavedFeedback ? <Check size={14} className="text-[#166534]" /> : <Save size={14} strokeWidth={1.8} />}
                 {isSavingReport ? 'Saving...' : reportSavedFeedback || 'Save Report'}
               </button>
               <button
                 onClick={generatePDF}
-                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#1D1D1F] hover:bg-black text-white rounded-full text-xs font-medium transition active:scale-[0.98]"
+                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] rounded-full text-xs font-medium transition active:scale-[0.98]"
                 title="Export the complete report and operational details as a PDF"
               >
                 <Download size={14} strokeWidth={1.8} /> Export Full Report
@@ -3005,7 +3037,7 @@ export default function AdminDashboard({ onExitAdmin }) {
         </div>
 
         {/* Mobile Horizontal Quick Navigation Tab Bar */}
-        <div className="flex md:hidden print:hidden overflow-x-auto gap-1.5 px-3 py-2 bg-white/70 backdrop-blur-xl border-b border-black/[0.06] shrink-0 no-scrollbar">
+        <div className="flex md:hidden print:hidden overflow-x-auto gap-1.5 px-3 py-2 bg-[#F6F1E4] border-b border-[#CFC2A3] shrink-0 no-scrollbar">
           {[
             { id: 'reports', label: 'Daily Reports' },
             { id: 'assign', label: 'Assign Cycles' },
@@ -3018,11 +3050,11 @@ export default function AdminDashboard({ onExitAdmin }) {
               onClick={() => setActiveTab(t.id)}
               className={`whitespace-nowrap px-3.5 py-1.5 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
                 activeTab === t.id
-                  ? 'bg-[#1D1D1F] text-white'
-                  : 'bg-[#F5F5F7] text-[#6E6E73] hover:text-[#1D1D1F]'
+                  ? 'bg-[#1D1D1F] text-[#F6F1E4]'
+                  : 'bg-[#DBD0B4] text-[#1D1D1F]'
               }`}
             >
-              {t.isAlert && <span className="w-1.5 h-1.5 rounded-full bg-[#FF3B30]"></span>}
+              {t.isAlert && <span className="w-1.5 h-1.5 rounded-full bg-[#B91C1C]"></span>}
               {t.label}
             </button>
           ))}
@@ -3070,6 +3102,30 @@ export default function AdminDashboard({ onExitAdmin }) {
             {/* Assignments Card */}
             {activeTab === 'assign' && (
               <div className="flex flex-col gap-3.5">
+                <form onSubmit={handleSaveTeamLeader} className="bg-[#F6F1E4] p-4 sm:p-5 rounded-2xl border border-[#CFC2A3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-[#1D1D1F] text-sm font-semibold">Assign Team Leader (Top Leadership)</h3>
+                    <p className="text-xs text-[#4F493C] mt-0.5">
+                      Only the assigned Team Leader can award or deduct points on the Top Leadership board.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={teamLeaderInput}
+                      onChange={(e) => setTeamLeaderInput(e.target.value)}
+                      placeholder="Leader name (e.g. Kabir)"
+                      className="px-3.5 py-2 rounded-xl bg-white border border-[#CFC2A3] text-xs font-medium text-[#1D1D1F] outline-none focus:border-[#1D1D1F] w-44 sm:w-52"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] text-xs font-semibold transition shrink-0"
+                    >
+                      Save Leader
+                    </button>
+                  </div>
+                  {teamLeaderMsg && <span className="text-xs font-semibold text-[#166534]">{teamLeaderMsg}</span>}
+                </form>
                 <DocumentScanModal
                   open={showPageScanner}
                   onClose={() => setShowPageScanner(false)}
