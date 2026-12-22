@@ -22,6 +22,7 @@ const DEFAULT_STAFF = [
 
 const TIMEFRAMES = [
   { key: 'daily', label: 'Daily' },
+  { key: 'weekly', label: 'Weekly' },
   { key: 'monthly', label: 'Monthly' },
   { key: 'alltime', label: 'All time' },
 ];
@@ -111,10 +112,16 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     };
   }, []);
 
+  const isSuperAdmin = useMemo(
+    () => ['mahesh', 'sushan'].some(n => namesMatch(staffName, n)),
+    [staffName]
+  );
+
   const isLeaderUnlocked = useMemo(() => {
+    if (isSuperAdmin) return true;
     if (!liveTeamLeader || !staffName) return false;
     return namesMatch(staffName, liveTeamLeader);
-  }, [liveTeamLeader, staffName]);
+  }, [isSuperAdmin, liveTeamLeader, staffName]);
 
   const rankings = useMemo(
     () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, timeframe, todayKey }),
@@ -341,8 +348,8 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           <h1 className="text-xl font-bold text-[#1D1D1F] tracking-tight">Leaderboard</h1>
         </header>
 
-        {/* Timeframe Segmented Pills: Daily / Monthly / All time */}
-        <div className="w-full grid grid-cols-3 gap-1 p-1 rounded-full bg-[#E2D6BA] border border-[#CFC2A3]">
+        {/* Timeframe Segmented Pills: Daily / Weekly / Monthly / All time */}
+        <div className="w-full grid grid-cols-4 gap-1 p-1 rounded-full bg-[#E2D6BA] border border-[#CFC2A3]">
           {TIMEFRAMES.map(tf => {
             const active = timeframe === tf.key;
             return (

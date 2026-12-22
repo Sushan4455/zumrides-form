@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X, BookOpen, Trophy } from "lucide-react";
+import { ClipboardList, MessageSquare, WifiOff, BellRing, CheckCircle2, KeyRound, ShieldCheck, Download, Volume2, X, BookOpen, Trophy, FileSpreadsheet } from "lucide-react";
 import TaskForm from "./components/TaskForm";
 import FeedbackForm from "./components/FeedbackForm";
 import OfflineCyclesForm from "./components/OfflineCyclesForm";
 import JournalForm from "./components/JournalForm";
 import LeaderboardForm from "./components/LeaderboardForm";
+import ReportsForm from "./components/ReportsForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -361,6 +362,8 @@ function App() {
         <div className="w-full max-w-md bg-transparent py-1 sm:py-4">
           {selectedTask === 'feedback' ? (
             <FeedbackForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'reports' ? (
+            <ReportsForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : selectedTask === 'leaderboard' ? (
             <LeaderboardForm staffName={staffName} assignedTeamLeader={assignedTeamLeader} onBack={() => setSelectedTask(null)} />
           ) : selectedTask === 'journal' ? (
@@ -390,15 +393,18 @@ function App() {
     { key: 'battery_test', label: 'Battery Test', icon: ClipboardList, task: 'battery_test' },
   ].filter(form => !hiddenForms[form.key]);
 
+  const isSuperAdmin = ['mahesh', 'sushan'].includes(String(staffName || '').trim().toLowerCase().split(/\s+/)[0]);
+
   const toolForms = [
     { key: 'offline_cycles', label: 'Offline Cycles', icon: WifiOff, task: 'offline_cycles', isPrimary: true },
     { key: 'journal', label: 'Daily Journal', icon: BookOpen, task: 'journal', isPrimary: false },
     { key: 'leaderboard', label: 'Top Leadership', icon: Trophy, task: 'leaderboard', isPrimary: false },
+    ...(isSuperAdmin ? [{ key: 'reports', label: 'Reports', icon: FileSpreadsheet, task: 'reports', isPrimary: false }] : []),
     { key: 'feedback', label: 'Cycle Feedback', icon: MessageSquare, task: 'feedback', isPrimary: false }
   ].filter(form => !hiddenForms[form.key]);
 
   const dynamicStaffSuggestions = [
-    'Kabir', 'Laxman', 'Anish', 'Surya', 'Ram', 'Kiran', 'Dipesh', 'Sandesh', 'Anuj', 'Priyanshu', 'Bishal', 'Kushal'
+    'Mahesh', 'Sushan', 'Kabir', 'Laxman', 'Anish', 'Surya', 'Ram', 'Kiran', 'Dipesh', 'Sandesh', 'Anuj', 'Priyanshu', 'Bishal', 'Kushal'
   ];
 
   return (
@@ -579,7 +585,7 @@ function App() {
           </div>
 
           <div className="pt-2 flex items-center justify-center flex-wrap gap-2.5 text-xs text-gray-400">
-            {['sushan', 'sandesh', 'anuj', 'kabir'].includes(String(staffName || '').trim().toLowerCase().split(/\s+/)[0]) && (
+            {['mahesh', 'sushan', 'sandesh', 'anuj', 'kabir'].includes(String(staffName || '').trim().toLowerCase().split(/\s+/)[0]) && (
               <button
                 type="button"
                 onClick={openAdmin}

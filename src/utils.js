@@ -396,9 +396,16 @@ export function computeRichLeaderboard({
   todayKey = getLocalDateKey(),
 } = {}) {
   const monthPrefix = todayKey.slice(0, 7);
+  const weekStartKey = (() => {
+    const parts = todayKey.split('-').map(Number);
+    const d = new Date(parts[0], (parts[1] || 1) - 1, parts[2] || 1);
+    d.setDate(d.getDate() - 6);
+    return getLocalDateKey(d);
+  })();
   const inRange = (dateKey) => {
     if (!dateKey) return false;
     if (timeframe === 'daily') return dateKey === todayKey;
+    if (timeframe === 'weekly') return dateKey >= weekStartKey && dateKey <= todayKey;
     if (timeframe === 'monthly') return dateKey.startsWith(monthPrefix);
     return true;
   };
