@@ -70,7 +70,16 @@ export default function ReportsForm({ staffName, onBack }) {
         supabase.from('tasks').select('id, task_type, cycle_id, condition, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
       ]);
 
-      setAssignedRows(dayAssignRes.data || []);
+      const rawAssign = dayAssignRes.data || [];
+      const seenAssign = new Set();
+      const latestAssign = [];
+      rawAssign.forEach(r => {
+        const key = String(r.staff_name || '').trim().toLowerCase();
+        if (!key || seenAssign.has(key)) return;
+        seenAssign.add(key);
+        if (String(r.cycles || '').trim()) latestAssign.push(r);
+      });
+      setAssignedRows(latestAssign);
       const dayTasks = dayTasksRes.data || [];
       setRoutineRows(dayTasks.filter(r => r.task_type === 'Routine Checkup'));
       setOverallRows(dayTasks.filter(r => r.task_type === 'Overall Checkup'));
@@ -146,8 +155,10 @@ export default function ReportsForm({ staffName, onBack }) {
 
   const handleDeleteAssignmentRow = async (row) => {
     try {
-      const { error } = await supabase.from('assignments').delete().eq('id', row.id);
-      if (error) throw error;
+      const { data: delData, error } = await supabase.from('assignments').delete().eq('id', row.id).select('id');
+      if (error || !delData || delData.length === 0) {
+        await supabase.from('assignments').insert([{ staff_name: row.staff_name, cycles: '' }]);
+      }
       setAssignedRows(prev => prev.filter(r => r.id !== row.id));
     } catch (err) {
       setStatusMsg(err?.message || 'Failed to delete assignment.');
@@ -158,8 +169,10 @@ export default function ReportsForm({ staffName, onBack }) {
     try {
       const ids = assignedRows.map(r => r.id).filter(Boolean);
       if (ids.length === 0) return;
-      const { error } = await supabase.from('assignments').delete().in('id', ids);
-      if (error) throw error;
+      const { data: delData, error } = await supabase.from('assignments').delete().in('id', ids).select('id');
+      if (error || !delData || delData.length === 0) {
+        await supabase.from('assignments').insert(assignedRows.map(r => ({ staff_name: r.staff_name, cycles: '' })));
+      }
       setAssignedRows([]);
     } catch (err) {
       setStatusMsg(err?.message || 'Failed to clear assignments.');

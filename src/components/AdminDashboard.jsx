@@ -474,14 +474,15 @@ export default function AdminDashboard({ onExitAdmin }) {
     // Delete removed staff assignments from today's Supabase shift window (with tombstone fallback if DELETE RLS is absent)
     for (const staffToDelete of deletedStaffNames) {
       try {
-        const { error: delErr } = await supabase
+        const { data: deletedRows, error: delErr } = await supabase
           .from('assignments')
           .delete()
           .eq('staff_name', staffToDelete)
           .gte('created_at', start)
-          .lt('created_at', end);
+          .lt('created_at', end)
+          .select('id');
 
-        if (delErr) {
+        if (delErr || !deletedRows || deletedRows.length === 0) {
           await supabase.from('assignments').insert({
             staff_name: staffToDelete,
             cycles: ''
