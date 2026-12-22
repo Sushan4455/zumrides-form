@@ -318,6 +318,19 @@ export function parseJournalRow(row) {
 // ==========================================
 export const LEADER_SCORE_PREFIX = 'leader_score:';
 export const TEAM_LEADER_SETTING_PREFIX = 'setting:team_leader:';
+export const LEADERBOARD_RESET_PREFIX = 'setting:leaderboard_reset:';
+
+export function buildLeaderboardResetType(ts = Date.now()) {
+  return `${LEADERBOARD_RESET_PREFIX}${ts}`;
+}
+
+export function parseLeaderboardResetRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(LEADERBOARD_RESET_PREFIX)) {
+    return 0;
+  }
+  const n = Number(row.type.slice(LEADERBOARD_RESET_PREFIX.length));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
 
 export function buildTeamLeaderType(leaderName = '') {
   return `${TEAM_LEADER_SETTING_PREFIX}${encodeURIComponent(String(leaderName || '').trim())}`;
@@ -397,6 +410,7 @@ export function computeRichLeaderboard({
   journalRows = [],
   timeframe = 'daily',
   todayKey = getLocalDateKey(),
+  resetAt = 0,
 } = {}) {
   const monthPrefix = todayKey.slice(0, 7);
   const weekStartKey = (() => {
@@ -412,6 +426,14 @@ export function computeRichLeaderboard({
     if (timeframe === 'monthly') return dateKey.startsWith(monthPrefix);
     return true;
   };
+  const isAfterReset = (row) => {
+    if (!resetAt || resetAt <= 0) return true;
+    const ts = row.timestamp
+      || (row.created_at ? new Date(row.created_at).getTime() : 0)
+      || (row.createdAt ? new Date(row.createdAt).getTime() : 0)
+      || (Number(row.id) > 1e11 ? Number(row.id) : 0);
+    return ts >= resetAt;
+  };
   const normCycle = (cid) => String(cid || '').trim().replace(/^#/, '').toLowerCase();
   const toDateKey = (row) => {
     if (row.dateKey) return row.dateKey;
@@ -424,6 +446,7 @@ export function computeRichLeaderboard({
   const overallStatusMap = new Map();
   taskRows.forEach((row) => {
     if (row.task_type !== 'Overall Checkup') return;
+    if (!isAfterReset(row)) return;
     const dk = toDateKey(row);
     if (!inRange(dk)) return;
     const cid = normCycle(row.cycle_id);
@@ -462,6 +485,7 @@ export function computeRichLeaderboard({
   const seenRoutine = new Set();
   taskRows.forEach((row) => {
     if (row.task_type !== 'Routine Checkup') return;
+    if (!isAfterReset(row)) return;
     const dk = toDateKey(row);
     if (!inRange(dk)) return;
     const cid = normCycle(row.cycle_id);
@@ -488,6 +512,7 @@ export function computeRichLeaderboard({
   // 2. Daily Journal: Auto +1 per day (max 1 per staff per day)
   const seenJournal = new Set();
   journalRows.forEach((row) => {
+    if (!isAfterReset(row)) return;
     const dk = toDateKey(row);
     if (!inRange(dk)) return;
     const staff = String(row.staffName || '').trim();
@@ -506,6 +531,7 @@ export function computeRichLeaderboard({
 
   // 3. Leader Scores (+1 Perfect / -1 Deduct)
   scoreRows.forEach((row) => {
+    if (!isAfterReset(row)) return;
     const dk = toDateKey(row);
     if (!inRange(dk)) return;
     const item = ensure(row.staffName);

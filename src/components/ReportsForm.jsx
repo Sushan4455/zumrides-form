@@ -5,9 +5,12 @@ import {
 import { supabase } from '../supabaseClient';
 import {
   LEADER_SCORE_PREFIX,
+  LEADERBOARD_RESET_PREFIX,
   JOURNAL_PREFIX,
   buildLeaderScoreType,
+  buildLeaderboardResetType,
   parseLeaderScoreRow,
+  parseLeaderboardResetRow,
   parseJournalRow,
   computeRichLeaderboard,
   getCurrentShiftWindow,
@@ -41,6 +44,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const [scoreRows, setScoreRows] = useState([]);
   const [allTaskRows, setAllTaskRows] = useState([]);
   const [journalRows, setJournalRows] = useState([]);
+  const [resetAt, setResetAt] = useState(0);
 
   const [evalStaff, setEvalStaff] = useState('');
   const [evalDelta, setEvalDelta] = useState(1);
@@ -60,15 +64,19 @@ export default function ReportsForm({ staffName, onBack }) {
   const loadData = async () => {
     try {
       const { start, end } = getCurrentShiftWindow(selectedDateObj);
-      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, journalRes, allTasksRes] = await Promise.all([
+      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, resetRes, journalRes, allTasksRes] = await Promise.all([
         supabase.from('assignments').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('tasks').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('home_cycles').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('maintenance').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('schedule_overrides').select('*').like('type', `${LEADER_SCORE_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
+        supabase.from('schedule_overrides').select('*').eq('date_key', 'GLOBAL').like('type', `${LEADERBOARD_RESET_PREFIX}%`),
         supabase.from('schedule_overrides').select('*').like('type', `${JOURNAL_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
         supabase.from('tasks').select('id, task_type, cycle_id, condition, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
       ]);
+
+      const maxReset = (resetRes.data || []).reduce((m, r) => Math.max(m, parseLeaderboardResetRow(r)), 0);
+      setResetAt(maxReset);
 
       const rawAssign = dayAssignRes.data || [];
       const seenAssign = new Set();
@@ -113,9 +121,24 @@ export default function ReportsForm({ staffName, onBack }) {
   }, [selectedDateKey]);
 
   const rankings = useMemo(
-    () => computeRichLeaderboard({ scoreRows, taskRows: allTaskRows, journalRows, timeframe, todayKey }),
-    [scoreRows, allTaskRows, journalRows, timeframe, todayKey]
+    () => computeRichLeaderboard({ scoreRows, taskRows: allTaskRows, journalRows, timeframe, todayKey, resetAt }),
+    [scoreRows, allTaskRows, journalRows, timeframe, todayKey, resetAt]
   );
+
+  const handleResetLeaderboard = async () => {
+    try {
+      const nowMs = Date.now();
+      await supabase.from('schedule_overrides').delete().like('type', `${LEADER_SCORE_PREFIX}%`);
+      await supabase.from('schedule_overrides').delete().eq('date_key', 'GLOBAL').like('type', `${LEADERBOARD_RESET_PREFIX}%`);
+      await supabase.from('schedule_overrides').insert([{ date_key: 'GLOBAL', type: buildLeaderboardResetType(nowMs) }]);
+      setResetAt(nowMs);
+      setScoreRows([]);
+      setStatusMsg('Leaderboard reset to 0 for all timeframes.');
+      setTimeout(() => setStatusMsg(''), 3000);
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to reset leaderboard.');
+    }
+  };
 
   const handleEvaluate = async (e) => {
     e.preventDefault();
@@ -427,7 +450,17 @@ export default function ReportsForm({ staffName, onBack }) {
                 `+${r.leaderPositive}/-${r.leaderDeductions}`,
                 r.accuracy != null ? `${r.accuracy}%` : '—',
                 String(r.totalPoints),
-              ])
+              ]),
+              null,
+              (
+                <button
+                  type="button"
+                  onClick={handleResetLeaderboard}
+                  className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-[11px] font-bold hover:bg-red-200 transition"
+                >
+                  Reset to 0
+                </button>
+              )
             )}
 
             <form onSubmit={handleEvaluate} className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">

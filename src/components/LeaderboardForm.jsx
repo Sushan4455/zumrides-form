@@ -6,10 +6,12 @@ import { supabase } from '../supabaseClient';
 import {
   TEAM_LEADER_SETTING_PREFIX,
   LEADER_SCORE_PREFIX,
+  LEADERBOARD_RESET_PREFIX,
   JOURNAL_PREFIX,
   buildLeaderScoreType,
   parseLeaderScoreRow,
   parseTeamLeaderRow,
+  parseLeaderboardResetRow,
   parseJournalRow,
   computeRichLeaderboard,
   getLocalDateKey,
@@ -42,6 +44,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
   const [scoreRows, setScoreRows] = useState([]);
   const [taskRows, setTaskRows] = useState([]);
   const [journalRows, setJournalRows] = useState([]);
+  const [resetAt, setResetAt] = useState(0);
   const [liveTeamLeader, setLiveTeamLeader] = useState(assignedTeamLeader || '');
   const [loading, setLoading] = useState(true);
   const [selectedDetailStaff, setSelectedDetailStaff] = useState(null);
@@ -58,7 +61,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
   const loadLive = async () => {
     try {
-      const [scoresRes, leaderRes, journalRes, tasksRes] = await Promise.all([
+      const [scoresRes, leaderRes, resetRes, journalRes, tasksRes] = await Promise.all([
         supabase
           .from('schedule_overrides')
           .select('*')
@@ -74,6 +77,11 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         supabase
           .from('schedule_overrides')
           .select('*')
+          .eq('date_key', 'GLOBAL')
+          .like('type', `${LEADERBOARD_RESET_PREFIX}%`),
+        supabase
+          .from('schedule_overrides')
+          .select('*')
           .like('type', `${JOURNAL_PREFIX}%`)
           .order('date_key', { ascending: false })
           .limit(500),
@@ -85,6 +93,8 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .limit(1000),
       ]);
 
+      const maxReset = (resetRes.data || []).reduce((m, r) => Math.max(m, parseLeaderboardResetRow(r)), 0);
+      setResetAt(maxReset);
       const parsedScores = (scoresRes.data || [])
         .map(parseLeaderScoreRow)
         .filter(Boolean)
@@ -128,8 +138,8 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
   }, [isSuperAdmin, liveTeamLeader, staffName]);
 
   const rankings = useMemo(
-    () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, timeframe, todayKey }),
-    [scoreRows, taskRows, journalRows, timeframe, todayKey]
+    () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, timeframe, todayKey, resetAt }),
+    [scoreRows, taskRows, journalRows, timeframe, todayKey, resetAt]
   );
 
   const myRank = useMemo(() => {
