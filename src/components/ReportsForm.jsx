@@ -31,6 +31,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const [dayOffset, setDayOffset] = useState(0);
   const [loading, setLoading] = useState(true);
 
+  const [assignedRows, setAssignedRows] = useState([]);
   const [routineRows, setRoutineRows] = useState([]);
   const [overallRows, setOverallRows] = useState([]);
   const [homeCycleRows, setHomeCycleRows] = useState([]);
@@ -59,7 +60,8 @@ export default function ReportsForm({ staffName, onBack }) {
   const loadData = async () => {
     try {
       const { start, end } = getCurrentShiftWindow(selectedDateObj);
-      const [dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, journalRes, allTasksRes] = await Promise.all([
+      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, journalRes, allTasksRes] = await Promise.all([
+        supabase.from('assignments').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('tasks').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('home_cycles').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('maintenance').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
@@ -68,6 +70,7 @@ export default function ReportsForm({ staffName, onBack }) {
         supabase.from('tasks').select('id, task_type, cycle_id, condition, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
       ]);
 
+      setAssignedRows(dayAssignRes.data || []);
       const dayTasks = dayTasksRes.data || [];
       setRoutineRows(dayTasks.filter(r => r.task_type === 'Routine Checkup'));
       setOverallRows(dayTasks.filter(r => r.task_type === 'Overall Checkup'));
@@ -89,6 +92,7 @@ export default function ReportsForm({ staffName, onBack }) {
     loadData();
     const channel = supabase
       .channel('web-superadmin-reports')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, loadData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, loadData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'home_cycles' }, loadData)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance' }, loadData)
@@ -140,6 +144,49 @@ export default function ReportsForm({ staffName, onBack }) {
     }
   };
 
+  const handleDeleteAssignmentRow = async (row) => {
+    try {
+      const { error } = await supabase.from('assignments').delete().eq('id', row.id);
+      if (error) throw error;
+      setAssignedRows(prev => prev.filter(r => r.id !== row.id));
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to delete assignment.');
+    }
+  };
+
+  const handleClearAllAssigned = async () => {
+    try {
+      const ids = assignedRows.map(r => r.id).filter(Boolean);
+      if (ids.length === 0) return;
+      const { error } = await supabase.from('assignments').delete().in('id', ids);
+      if (error) throw error;
+      setAssignedRows([]);
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to clear assignments.');
+    }
+  };
+
+  const handleDeleteTaskRow = async (row, listType) => {
+    try {
+      const { error } = await supabase.from('tasks').delete().eq('id', row.id);
+      if (error) throw error;
+      if (listType === 'routine') setRoutineRows(prev => prev.filter(r => r.id !== row.id));
+      else setOverallRows(prev => prev.filter(r => r.id !== row.id));
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to delete record.');
+    }
+  };
+
+  const handleDeleteMaintRow = async (row) => {
+    try {
+      const { error } = await supabase.from('maintenance').delete().eq('id', row.id);
+      if (error) throw error;
+      setMaintRows(prev => prev.filter(r => r.id !== row.id));
+    } catch (err) {
+      setStatusMsg(err?.message || 'Failed to delete maintenance record.');
+    }
+  };
+
   const handleDeleteHomeCycle = async (row) => {
     try {
       const { error } = await supabase.from('home_cycles').delete().eq('id', row.id);
@@ -158,13 +205,16 @@ export default function ReportsForm({ staffName, onBack }) {
     }
   };
 
-  const renderTableCard = (title, headers, rows, onDeleteRow = null) => (
+  const renderTableCard = (title, headers, rows, onDeleteRow = null, headerAction = null) => (
     <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-[#1D1D1F]">{title}</h2>
-        <span className="px-2.5 py-0.5 rounded-full bg-[#E2D6BA] border border-[#CFC2A3] font-mono text-xs font-semibold text-[#1D1D1F]">
-          {rows.length}
-        </span>
+        <div className="flex items-center gap-2">
+          {headerAction}
+          <span className="px-2.5 py-0.5 rounded-full bg-[#E2D6BA] border border-[#CFC2A3] font-mono text-xs font-semibold text-[#1D1D1F]">
+            {rows.length}
+          </span>
+        </div>
       </div>
       {rows.length === 0 ? (
         <p className="text-xs text-[#4F493C]">No records for {formatDateKeyLabel(selectedDateKey)}.</p>
@@ -286,14 +336,31 @@ export default function ReportsForm({ staffName, onBack }) {
             ) : (
               <div className="flex flex-col gap-4">
                 {renderTableCard(
+                  'Assigned Cycles',
+                  ['Staff', 'Assigned Cycles'],
+                  assignedRows.map(r => [r.staff_name, r.cycles]),
+                  (idx) => handleDeleteAssignmentRow(assignedRows[idx]),
+                  assignedRows.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleClearAllAssigned}
+                      className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-[11px] font-bold hover:bg-red-200 transition"
+                    >
+                      Clear All
+                    </button>
+                  ) : null
+                )}
+                {renderTableCard(
                   'Routine Checkup',
                   ['Staff', 'Cycle', 'Status', 'Issue'],
-                  routineRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || '—'])
+                  routineRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || '—']),
+                  (idx) => handleDeleteTaskRow(routineRows[idx], 'routine')
                 )}
                 {renderTableCard(
                   'Overall Checkup',
                   ['Staff', 'Cycle', 'Status', 'Details'],
-                  overallRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || r.parts_checked || '—'])
+                  overallRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.condition === 'issue' ? 'Issue' : 'Good', r.issue || r.parts_checked || '—']),
+                  (idx) => handleDeleteTaskRow(overallRows[idx], 'overall')
                 )}
                 {renderTableCard(
                   'Home Cycle',
@@ -310,7 +377,8 @@ export default function ReportsForm({ staffName, onBack }) {
                 {renderTableCard(
                   'Maintenance',
                   ['Staff', 'Cycle', 'Fix Description', 'Status'],
-                  maintRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.fix_description, r.status || 'Repaired'])
+                  maintRows.map(r => [r.staff_name, `#${r.cycle_id}`, r.fix_description, r.status || 'Repaired']),
+                  (idx) => handleDeleteMaintRow(maintRows[idx])
                 )}
               </div>
             )}
