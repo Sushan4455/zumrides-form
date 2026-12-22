@@ -154,11 +154,14 @@ export default function JournalForm({ staffName, onBack, onOpenHomeCycle }) {
           <label className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">
             What did you complete today?
           </label>
+          <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] px-3 py-2 text-xs text-[#4F493C] leading-relaxed">
+            <span className="font-semibold text-[#1D1D1F]">Example:</span> Completed routine checkups for cycles #89, #117, #235. Fixed brake issue on cycle #88, swapped 4 low batteries at Station A, and parked home cycle #102.
+          </div>
           <textarea
             rows={5}
             value={entry}
             onChange={(e) => { setEntry(e.target.value); setSaveError(''); }}
-            placeholder="Write a summary of all tasks done today — cycles inspected, batteries swapped, repairs completed..."
+            placeholder="e.g. Checked cycles #89, #117, fixed lights on #88, swapped batteries..."
             className="w-full p-3.5 rounded-xl bg-[#F6F1E4] border border-[#CFC2A3] text-sm text-[#1D1D1F] placeholder:text-[#4F493C]/70 outline-none focus:border-[#1D1D1F] resize-none"
           />
         </div>
