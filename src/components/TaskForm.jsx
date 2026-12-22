@@ -214,8 +214,9 @@ export default function TaskForm({ taskType, staffName, onBack }) {
               const seenStaff = new Set();
               assignData.forEach(row => {
                 const sName = row.staff_name ? row.staff_name.trim() : '';
-                if (!sName || seenStaff.has(sName)) return;
-                seenStaff.add(sName);
+                const sKey = sName.toLowerCase();
+                if (!sName || seenStaff.has(sKey)) return;
+                seenStaff.add(sKey);
                 if (row.cycles && String(row.cycles).trim()) {
                   todayAssignments[sName] = String(row.cycles).trim();
                 }
@@ -236,9 +237,12 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           }
 
           const applyStaffAssignedCycles = (mapObj) => {
-            const staffMatch = Object.keys(mapObj).find(
-              k => k.trim().toLowerCase() === (staffName || '').trim().toLowerCase()
-            );
+            const cleanStaff = (staffName || '').trim().toLowerCase();
+            const firstStaff = cleanStaff.split(/\s+/)[0];
+            const staffMatch = Object.keys(mapObj).find(k => {
+              const ck = k.trim().toLowerCase();
+              return ck === cleanStaff || (firstStaff && ck.split(/\s+/)[0] === firstStaff);
+            });
             const arr = staffMatch
               ? String(mapObj[staffMatch]).split(/[,;\s]+/).map(c => c.trim()).filter(Boolean)
               : [];
@@ -357,6 +361,17 @@ export default function TaskForm({ taskType, staffName, onBack }) {
     };
     
     fetchDependencies();
+    if (taskType === 'pretask' || taskType === 'routine') {
+      const poll = setInterval(() => fetchDependencies(), 5000);
+      const channel = supabase
+        .channel('web-routine-assign-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, () => fetchDependencies())
+        .subscribe();
+      return () => {
+        clearInterval(poll);
+        supabase.removeChannel(channel);
+      };
+    }
   }, [taskType, staffName]);
 
   const handleLoadCyclesIntoForm = (cycleStringOrArray) => {
