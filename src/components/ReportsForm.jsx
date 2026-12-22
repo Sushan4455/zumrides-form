@@ -382,7 +382,7 @@ export default function ReportsForm({ staffName, onBack }) {
                     r.manual_name,
                     `#${r.home_cycle_id || '—'}`,
                     r.old_battery_id || r.new_battery_id || '—',
-                    r.key_status === 'key_taken' ? 'Taken' : r.key_status === 'key_placed' ? 'Placed' : '—',
+                    (r.key_taken || r.key_status === 'key_taken') ? 'Taken' : (r.key_returned || r.key_status === 'key_placed') ? 'Placed' : '—',
                     (r.in_percentage || r.out_percentage) ? `${r.in_percentage || '—'} / ${r.out_percentage || '—'}` : '—',
                   ]),
                   (idx) => handleDeleteHomeCycle(homeCycleRows[idx])

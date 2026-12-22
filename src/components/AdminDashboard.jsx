@@ -520,23 +520,23 @@ export default function AdminDashboard({ onExitAdmin }) {
     }
   };
 
-  const assignRowsList = async (validRows) => {
+  const assignRowsList = async (validRows, replaceAll = false) => {
     setAssigning(true);
     setAssignMsg("");
 
-    // Always merge into TODAY's assignments (never merge from a previously viewed past date)
+    // Always apply to TODAY's assignments (never merge from a previously viewed past date)
     const todayKey = getLocalDateKey();
     const baseTodayMap = assignDateKey === todayKey
       ? { ...currentAssignments }
       : { ...(await fetchAssignmentsForDate(todayKey, false)) };
 
-    const updatedMap = { ...baseTodayMap };
+    const updatedMap = replaceAll ? {} : { ...baseTodayMap };
     const entriesToSync = [];
 
     validRows.forEach(row => {
       const staff = row.staff.trim();
       const newCyclesArr = row.cycles.split(/[,;\s]+/).map(c => c.trim()).filter(Boolean);
-      const existingArr = updatedMap[staff]
+      const existingArr = !replaceAll && updatedMap[staff]
         ? updatedMap[staff].split(',').map(c => c.trim()).filter(Boolean)
         : [];
       const merged = [...new Set([...existingArr, ...newCyclesArr])].join(', ');
@@ -544,8 +544,16 @@ export default function AdminDashboard({ onExitAdmin }) {
       entriesToSync.push({ staff, cycles: merged });
     });
 
-    await persistAssignments(updatedMap, entriesToSync, []);
-    setAssignMsg(`✅ Assigned cycles to ${validRows.length} staff member(s)!`);
+    const newStaffKeys = new Set(Object.keys(updatedMap).map(s => s.trim().toLowerCase()));
+    const deletedNames = replaceAll
+      ? Object.keys(baseTodayMap).filter(s => !newStaffKeys.has(s.trim().toLowerCase()))
+      : [];
+
+    await persistAssignments(updatedMap, entriesToSync, deletedNames);
+    setAssignMsg(replaceAll
+      ? `✅ Replaced today's assignments with ${validRows.length} staff member(s)!`
+      : `✅ Assigned cycles to ${validRows.length} staff member(s)!`
+    );
     setTimeout(() => setAssignMsg(''), 3500);
     setAssigning(false);
   };
@@ -3141,7 +3149,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                     setTimeout(() => setAssignMsg(''), 3500);
                   }}
                   onAssignDirectly={async (rows) => {
-                    await assignRowsList(rows);
+                    await assignRowsList(rows, true);
                   }}
                 />
                 {/* 1. Multi-Row Routine Checkup Assigner (Single or Multiple Staff & Cycles at One Time) */}

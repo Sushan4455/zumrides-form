@@ -843,9 +843,16 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           if (error) throw error;
         }
         if (homeCyclesToInsert.length > 0) {
-          const { error } = await supabase.from('home_cycles').insert(homeCyclesToInsert);
+          const dbHomeRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id, old_battery_id, key_status }) => ({
+            manual_name,
+            home_cycle_id,
+            old_battery_id,
+            key_taken: key_status === 'key_taken',
+            key_returned: key_status === 'key_placed',
+            key_returned_at: key_status === 'key_placed' ? new Date().toISOString() : null,
+          }));
+          const { error } = await supabase.from('home_cycles').insert(dbHomeRows);
           if (error) {
-            // Graceful fallback if optional key_status column hasn't been added to home_cycles yet
             const fallbackRows = homeCyclesToInsert.map(({ manual_name, home_cycle_id, old_battery_id }) => ({
               manual_name,
               home_cycle_id,
