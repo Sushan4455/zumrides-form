@@ -284,9 +284,13 @@ export function urlBase64ToUint8Array(base64String) {
 // ==========================================
 export const JOURNAL_PREFIX = 'journal:';
 
-export function buildJournalType({ id = Date.now(), staffName = 'Staff', entry = '' }) {
+export function buildJournalType({ id = Date.now(), staffName = 'Staff', entry = '', reportEntry = '' }) {
   const cleanStaff = encodeURIComponent(String(staffName || 'Staff').trim() || 'Staff');
   const cleanEntry = encodeURIComponent(String(entry || '').trim());
+  const cleanReport = String(reportEntry || '').trim();
+  if (cleanReport && cleanReport !== String(entry || '').trim()) {
+    return `${JOURNAL_PREFIX}${id}:${cleanStaff}:${cleanEntry}::${encodeURIComponent(cleanReport)}`;
+  }
   return `${JOURNAL_PREFIX}${id}:${cleanStaff}:${cleanEntry}`;
 }
 
@@ -298,9 +302,15 @@ export function parseJournalRow(row) {
   if (parts.length < 3) return null;
   const [id, rawStaff, ...entryParts] = parts;
   let staffName = rawStaff;
-  let entry = entryParts.join(':');
+  const combinedEntry = entryParts.join(':');
+  const sepIdx = combinedEntry.indexOf('::');
+  let rawEntry = sepIdx >= 0 ? combinedEntry.slice(0, sepIdx) : combinedEntry;
+  let rawReport = sepIdx >= 0 ? combinedEntry.slice(sepIdx + 2) : '';
+  let entry = rawEntry;
+  let reportEntry = rawReport;
   try { staffName = decodeURIComponent(rawStaff); } catch {}
-  try { entry = decodeURIComponent(entry); } catch {}
+  try { entry = decodeURIComponent(rawEntry); } catch {}
+  try { reportEntry = rawReport ? decodeURIComponent(rawReport) : ''; } catch {}
   if (!entry.trim()) return null;
   return {
     id: String(id || row.id || row.type),
@@ -308,6 +318,7 @@ export function parseJournalRow(row) {
     dateKey: row.date_key,
     staffName: (staffName || 'Staff').trim(),
     entry: entry.trim(),
+    reportEntry: (reportEntry || entry).trim(),
     rawType: row.type,
     createdAt: row.created_at || null,
   };

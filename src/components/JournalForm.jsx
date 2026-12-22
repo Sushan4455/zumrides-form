@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Check, BookOpen, Trash2, Home, ArrowRight } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { buildJournalType, getLocalDateKey, parseJournalRow, JOURNAL_PREFIX } from '../utils';
+import { polishJournalEntryWithAI } from '../utils/ai';
 
 const JOURNAL_DRAFT_KEY = 'zum_draft_journal';
 
@@ -68,10 +69,13 @@ export default function JournalForm({ staffName, onBack, onOpenHomeCycle }) {
     setSaveError('');
     setSaveMsg('');
     try {
+      const originalEntry = `[${shift.id}] ${clean}`;
+      const polishedEntry = await polishJournalEntryWithAI(originalEntry);
       const typeStr = buildJournalType({
         id: Date.now(),
         staffName: staffName.trim(),
-        entry: `[${shift.id}] ${clean}`,
+        entry: originalEntry,
+        reportEntry: polishedEntry,
       });
       const { error } = await supabase
         .from('schedule_overrides')

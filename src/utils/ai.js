@@ -631,3 +631,57 @@ Important:
   }
   return cleaned;
 };
+
+export const polishJournalEntryWithAI = async (rawEntry) => {
+  const cleanInput = String(rawEntry || '').trim();
+  if (!cleanInput) return cleanInput;
+  const apiKey = await getActiveGeminiKey();
+  if (!apiKey) return cleanInput;
+
+  const prompt = `You are an operations editor for Zum Rides (an e-bike / cycle fleet operations team in Nepal).
+Rewrite the staff member's daily journal entry into clear, concise, professional operational English for the daily management report.
+Rules:
+1. If the entry is written in Nepali or Romanized Nepali ("Neplish" — e.g. "bahira", "vitra", "gare", "haleko", "rakhera", "taar", "hawa", "agadi", "paxadi", "samma", "dekhi", "bata", "dock/duck/doct fit", "nut loss"), accurately translate it into natural, professional English.
+2. If it is already in English, fix spelling, grammar, and punctuation cleanly (e.g. "doct/duck" -> "dock", "Battry" -> "battery", "fiting" -> "fitting", "cilicon" -> "silicone", "cyl" -> "cycle").
+3. Preserve any leading shift tag like [Morning (6–2)], [Day (10–5)], or [Evening (2–10)] EXACTLY as written.
+4. Preserve ALL exact cycle numbers, counts, times, station names, error codes (like E07, BMS), and factual details. Do NOT invent any facts.
+5. Output ONLY the polished single-paragraph text — no quotes, no intro, no bullet markers unless needed.
+
+Original entry:
+${cleanInput}`;
+
+  try {
+    const out = await generateWithFallback(apiKey, prompt);
+    return (out || cleanInput).replace(/^["'`]+|["'`]+$/g, '').trim() || cleanInput;
+  } catch {
+    return cleanInput;
+  }
+};
+
+export const polishIndividualStaffSummaryWithAI = async (staffLines) => {
+  const lines = Array.isArray(staffLines) ? staffLines.filter(Boolean) : [];
+  if (lines.length === 0) return '';
+  const apiKey = await getActiveGeminiKey();
+  if (!apiKey) {
+    throw new Error('Gemini API key is not configured. Please add your Gemini API key in AI Assistant settings.');
+  }
+
+  const prompt = `You are a senior operations manager editing Section 6 ("Individual Staff Work Summary") of the Zum Rides Daily Operations Report.
+Below are the raw staff summaries (some contain Romanized Nepali / "Neplish", typos, or rough English).
+Rewrite EVERY staff member's entry into clean, crisp, professional operational English.
+
+Strict rules:
+1. Keep EVERY staff member in the exact same order, formatted as:
+Staff Name: <clean professional English summary>
+(separated by a blank line between each staff member).
+2. Translate ALL Nepali / Romanized Nepali ("Neplish") accurately into professional English (e.g. "bahira/vitra" = outside/inside, "tent ma rakhera" = moved into the tent, "taar halne" = installed wiring, "agadi ra paxadi ko tire ma hawa haley" = inflated front and rear tires, "nut loss" = loose nut, "duck/doct fit" = dock fitting, "samma" = until, "dekhi/bata" = from).
+3. Fix all typos and grammar cleanly ("cyl" -> "cycle", "Battry" -> "battery", "fiting" -> "fitting", "cilicon" -> "silicone", "BMS", "E07").
+4. Preserve EVERY exact cycle ID, count, time, station name, and shift tag ([Morning (6–2)], [Day (10–5)], [Evening (2–10)]). Never invent or omit facts.
+5. Return ONLY the polished staff summary lines — no markdown bolding (**), no intro, no extra commentary.
+
+Raw Staff Entries:
+${lines.join('\n\n')}`;
+
+  const out = await generateWithFallback(apiKey, prompt);
+  return String(out || '').replace(/\*\*/g, '').trim();
+};

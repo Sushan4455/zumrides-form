@@ -13,6 +13,7 @@ import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
   analyzeReportAndGenerateSummariesWithAI,
+  polishIndividualStaffSummaryWithAI,
   executeAICommand,
   getStoredGeminiApiKey,
   DEFAULT_GEMINI_API_KEY,
@@ -81,6 +82,7 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [aiCommand, setAiCommand] = useState('');
   const [isProcessingCommand, setIsProcessingCommand] = useState(false);
   const [showGeminiModal, setShowGeminiModal] = useState(false);
+  const [isPolishingSection6, setIsPolishingSection6] = useState(false);
   const [geminiApiKey, setGeminiApiKey] = useState(() => {
     const saved = localStorage.getItem('zum_gemini_api_key');
     if (!saved || saved.startsWith('AQ.Ab8RN6Kfv')) {
@@ -241,7 +243,7 @@ export default function AdminDashboard({ onExitAdmin }) {
       const b = j.staffName.trim().toLowerCase();
       return a === b || a.split(/\s+/)[0] === b.split(/\s+/)[0];
     });
-    addStaffWork(existingKey || j.staffName, `Daily Journal: ${j.entry}`);
+    addStaffWork(existingKey || j.staffName, `Daily Journal: ${j.reportEntry || j.entry}`);
   });
 
   const sectionTitles = {
@@ -2417,6 +2419,31 @@ export default function AdminDashboard({ onExitAdmin }) {
       fetchRepairedAndIssues();
     } catch (err) {
       alert("Error: " + err.message);
+    }
+  };
+
+  const handlePolishSection6 = async () => {
+    if (isPolishingSection6) return;
+    const rawLines = overrides.individual.trim()
+      ? overrides.individual.trim().split(/\n+/).filter(Boolean)
+      : Array.from(staffWork.entries()).map(([staff, activities]) => `${staff}: ${activities.join('; ')}.`);
+    if (rawLines.length === 0) {
+      alert('No staff work entries found in Section 6 to polish.');
+      return;
+    }
+    setIsPolishingSection6(true);
+    try {
+      const polished = await polishIndividualStaffSummaryWithAI(rawLines);
+      if (polished) {
+        const nextOverrides = { ...overrides, individual: polished };
+        setOverrides(nextOverrides);
+        try { localStorage.setItem(overridesKey, JSON.stringify(nextOverrides)); } catch {}
+        scheduleReportSync(nextOverrides, null, true);
+      }
+    } catch (err) {
+      alert(err?.message || 'Failed to polish Section 6 with Gemini AI.');
+    } finally {
+      setIsPolishingSection6(false);
     }
   };
 
@@ -5148,9 +5175,51 @@ export default function AdminDashboard({ onExitAdmin }) {
 
               {/* Section 6: Individual Staff Work */}
               <div className="mb-12 break-inside-avoid">
-                <h3 className="text-base font-bold text-gray-900 mb-3 border-b border-gray-900 pb-2">6. Individual Staff Work Summary</h3>
+                <div className="flex items-center justify-between gap-2 mb-3 border-b border-gray-900 pb-2">
+                  <h3 className="text-base font-bold text-gray-900">6. Individual Staff Work Summary</h3>
+                  <div className="flex items-center gap-1.5 print:hidden" contentEditable={false}>
+                    <button
+                      type="button"
+                      disabled={isPolishingSection6}
+                      onClick={handlePolishSection6}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1D1D1F] hover:bg-black text-white text-[11px] font-semibold transition disabled:opacity-50"
+                      title="Convert Nepali/Neplish & rough English entries into professional English with Gemini AI"
+                    >
+                      {isPolishingSection6 ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
+                      <span>{isPolishingSection6 ? 'Polishing...' : 'Polish English (AI)'}</span>
+                    </button>
+                    {overrides.individual.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = { ...overrides, individual: '' };
+                          setOverrides(next);
+                          try { localStorage.setItem(overridesKey, JSON.stringify(next)); } catch {}
+                          scheduleReportSync(next, null, true);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-semibold transition"
+                        title="Restore live unedited entries"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {overrides.individual.trim() ? (
-                  <p className="text-sm leading-relaxed text-gray-900 whitespace-pre-wrap">{overrides.individual}</p>
+                  <div className="flex flex-col gap-3">
+                    {overrides.individual.trim().split(/\n+/).filter(Boolean).map((line, idx) => {
+                      const colonIdx = line.indexOf(':');
+                      if (colonIdx > 0 && colonIdx < 35) {
+                        return (
+                          <p key={idx} className="text-sm leading-relaxed text-gray-900">
+                            <span className="font-bold">{line.slice(0, colonIdx + 1)}</span>
+                            {line.slice(colonIdx + 1)}
+                          </p>
+                        );
+                      }
+                      return <p key={idx} className="text-sm leading-relaxed text-gray-900">{line}</p>;
+                    })}
+                  </div>
                 ) : (
                   staffWork.size === 0 ? (
                     <p className="text-sm text-gray-900">No individual staff work was submitted today.</p>
