@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Crown, Award, CheckCircle2, MinusCircle, ShieldCheck, Trash2, Sparkles
+  ArrowLeft, Crown, Award, CheckCircle2, MinusCircle, ShieldCheck, Trash2, Sparkles, X
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import {
   TEAM_LEADER_SETTING_PREFIX,
   LEADER_SCORE_PREFIX,
+  JOURNAL_PREFIX,
   buildLeaderScoreType,
   parseLeaderScoreRow,
   parseTeamLeaderRow,
-  computeLeaderboard,
+  parseJournalRow,
+  computeRichLeaderboard,
   getLocalDateKey,
 } from '../utils';
 
@@ -34,12 +36,14 @@ function namesMatch(a, b) {
 
 export default function LeaderboardForm({ staffName, assignedTeamLeader = '', onBack }) {
   const todayKey = getLocalDateKey();
-  const monthPrefix = todayKey.slice(0, 7);
 
   const [timeframe, setTimeframe] = useState('daily');
   const [scoreRows, setScoreRows] = useState([]);
+  const [taskRows, setTaskRows] = useState([]);
+  const [journalRows, setJournalRows] = useState([]);
   const [liveTeamLeader, setLiveTeamLeader] = useState(assignedTeamLeader || '');
   const [loading, setLoading] = useState(true);
+  const [selectedDetailStaff, setSelectedDetailStaff] = useState(null);
 
   const [selectedStaff, setSelectedStaff] = useState('');
   const [selectedDelta, setSelectedDelta] = useState(1);
@@ -53,7 +57,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
   const loadLive = async () => {
     try {
-      const [scoresRes, leaderRes] = await Promise.all([
+      const [scoresRes, leaderRes, journalRes, tasksRes] = await Promise.all([
         supabase
           .from('schedule_overrides')
           .select('*')
@@ -66,10 +70,23 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .eq('date_key', 'GLOBAL')
           .like('type', `${TEAM_LEADER_SETTING_PREFIX}%`)
           .limit(1),
+        supabase
+          .from('schedule_overrides')
+          .select('*')
+          .like('type', `${JOURNAL_PREFIX}%`)
+          .order('id', { ascending: false })
+          .limit(500),
+        supabase
+          .from('tasks')
+          .select('id, task_type, cycle_id, condition, staff_name, created_at')
+          .in('task_type', ['Routine Checkup', 'Overall Checkup'])
+          .order('created_at', { ascending: false })
+          .limit(1000),
       ]);
 
-      const parsedScores = (scoresRes.data || []).map(parseLeaderScoreRow).filter(Boolean);
-      setScoreRows(parsedScores);
+      setScoreRows((scoresRes.data || []).map(parseLeaderScoreRow).filter(Boolean));
+      setJournalRows((journalRes.data || []).map(parseJournalRow).filter(Boolean));
+      setTaskRows(tasksRes.data || []);
 
       const parsedLeader = leaderRes.data?.[0] ? parseTeamLeaderRow(leaderRes.data[0]) : '';
       if (parsedLeader !== null) setLiveTeamLeader(parsedLeader || '');
@@ -82,10 +99,11 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
   useEffect(() => {
     loadLive();
-    const poll = setInterval(loadLive, 10000);
+    const poll = setInterval(loadLive, 12000);
     const channel = supabase
       .channel('web-leaderboard-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_overrides' }, loadLive)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, loadLive)
       .subscribe();
     return () => {
       clearInterval(poll);
@@ -98,21 +116,9 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     return namesMatch(staffName, liveTeamLeader);
   }, [liveTeamLeader, staffName]);
 
-  const filteredScoreRows = useMemo(() => {
-    if (timeframe === 'daily') return scoreRows.filter(r => r.dateKey === todayKey);
-    if (timeframe === 'monthly') return scoreRows.filter(r => (r.dateKey || '').startsWith(monthPrefix));
-    return scoreRows;
-  }, [scoreRows, timeframe, todayKey, monthPrefix]);
-
-  // Strictly real-time rankings (empty slots show "Not set yet")
   const rankings = useMemo(
-    () => computeLeaderboard(filteredScoreRows, [], todayKey),
-    [filteredScoreRows, todayKey]
-  );
-
-  const myActivity = useMemo(
-    () => filteredScoreRows.filter(r => namesMatch(r.staffName, staffName)),
-    [filteredScoreRows, staffName]
+    () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, timeframe, todayKey }),
+    [scoreRows, taskRows, journalRows, timeframe, todayKey]
   );
 
   const myRank = useMemo(() => {
@@ -120,13 +126,31 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     return idx >= 0 ? { rank: idx + 1, ...rankings[idx] } : null;
   }, [rankings, staffName]);
 
+  const selectedDetail = useMemo(() => {
+    if (!selectedDetailStaff) return null;
+    const idx = (rankings || []).findIndex(r => r.staff.toLowerCase() === selectedDetailStaff.toLowerCase());
+    return idx >= 0 ? { rank: idx + 1, ...rankings[idx] } : null;
+  }, [rankings, selectedDetailStaff]);
+
+  const filteredScoreRows = useMemo(() => {
+    const monthPrefix = todayKey.slice(0, 7);
+    if (timeframe === 'daily') return scoreRows.filter(r => r.dateKey === todayKey);
+    if (timeframe === 'monthly') return scoreRows.filter(r => (r.dateKey || '').startsWith(monthPrefix));
+    return scoreRows;
+  }, [scoreRows, timeframe, todayKey]);
+
   const [p1, p2, p3, ...restRankings] = rankings;
 
   const handleSubmitScore = async (e) => {
     e.preventDefault();
     const target = selectedStaff.trim();
+    const noteText = reason.trim();
     if (submitting || !target) {
       setStatusMsg('Please write or select a staff name.');
+      return;
+    }
+    if (!noteText) {
+      setStatusMsg('Please write a reason / feedback.');
       return;
     }
     setSubmitting(true);
@@ -135,7 +159,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
       const payload = buildLeaderScoreType({
         staffName: target,
         delta: selectedDelta,
-        reason: reason.trim() || (selectedDelta > 0 ? 'Worked perfectly' : 'Needs improvement'),
+        reason: noteText,
         leaderName: liveTeamLeader || staffName || 'Team Leader',
       });
       const { error } = await supabase
@@ -168,10 +192,15 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     const isMe = entry && namesMatch(entry.staff, staffName);
     const initial = entry?.staff ? entry.staff.trim().charAt(0).toUpperCase() : '—';
     const label = entry?.staff ? `${entry.staff}${isMe ? ' (YOU)' : ''}` : 'Not set yet';
-    const ptsLabel = entry ? `${entry.totalPoints} ${Math.abs(entry.totalPoints) === 1 ? 'point' : 'points'}` : 'Not set yet';
+    const ptsLabel = entry ? `${entry.totalPoints} ${Math.abs(entry.totalPoints) === 1 ? 'pt' : 'pts'}` : 'Not set yet';
 
     return (
-      <div className={`flex flex-col items-center text-center gap-2 ${isFirst ? 'pb-4' : 'pb-1'}`}>
+      <button
+        type="button"
+        disabled={!entry}
+        onClick={() => entry && setSelectedDetailStaff(entry.staff)}
+        className={`flex flex-col items-center text-center gap-1.5 ${isFirst ? 'pb-4' : 'pb-1'} ${entry ? 'cursor-pointer hover:opacity-90' : 'cursor-default'}`}
+      >
         <div className="relative flex flex-col items-center">
           {isFirst && <Crown size={22} className="text-amber-500 fill-amber-400 -mb-1" />}
           <div
@@ -193,13 +222,111 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
               {ptsLabel}
             </span>
           </div>
+          {entry && (
+            <span className="font-mono text-[10px] text-[#4F493C]">
+              {entry.accuracy}% • {entry.streak}d
+            </span>
+          )}
         </div>
-      </div>
+      </button>
     );
   };
 
   return (
     <main className="min-h-[100dvh] bg-transparent px-4 py-6 sm:px-6 sm:py-10 flex justify-center">
+      {/* Tap-to-View Score Breakdown Modal (Read-only — staff cannot control points) */}
+      {selectedDetail && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1D1D1F]/55 flex items-center justify-center p-4"
+          onClick={() => setSelectedDetailStaff(null)}
+        >
+          <div
+            className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-[#1D1D1F]">{selectedDetail.staff}</h2>
+                <p className="text-xs text-[#4F493C]">
+                  Rank #{selectedDetail.rank} • {selectedDetail.latestShift} • {selectedDetail.totalPoints} pts
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedDetailStaff(null)}
+                className="w-8 h-8 rounded-full bg-[#E2D6BA] flex items-center justify-center text-[#1D1D1F]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] py-2.5 text-center">
+                <div className="font-mono text-base font-bold text-[#1D1D1F]">{selectedDetail.accuracy}%</div>
+                <div className="text-[10px] font-semibold text-[#4F493C]">Accuracy</div>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] py-2.5 text-center">
+                <div className="font-mono text-base font-bold text-[#1D1D1F]">{selectedDetail.ptsPerShift}</div>
+                <div className="text-[10px] font-semibold text-[#4F493C]">Pts / Shift</div>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] py-2.5 text-center">
+                <div className="font-mono text-base font-bold text-[#1D1D1F]">{selectedDetail.streak}d</div>
+                <div className="text-[10px] font-semibold text-[#4F493C]">Clean Streak</div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">
+                Point Sources (Auto-Verified)
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-[#1D1D1F]">Routine + Good Overall</div>
+                  <div className="text-[10px] text-[#4F493C]">+1 only when Overall check is Good</div>
+                </div>
+                <span className="font-mono text-xs font-bold text-emerald-700">+{selectedDetail.routinePoints}</span>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-[#1D1D1F]">Daily Journal Logs</div>
+                  <div className="text-[10px] text-[#4F493C]">Auto +1 per completed day</div>
+                </div>
+                <span className="font-mono text-xs font-bold text-emerald-700">+{selectedDetail.journalPoints}</span>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
+                <div className="text-xs font-semibold text-[#1D1D1F]">Leader Perfect</div>
+                <span className="font-mono text-xs font-bold text-emerald-700">+{selectedDetail.leaderPositive}</span>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
+                <div className="text-xs font-semibold text-[#1D1D1F]">Leader Deductions</div>
+                <span className="font-mono text-xs font-bold text-red-700">-{selectedDetail.leaderDeductions}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">
+                Recent Leader Feedback
+              </div>
+              {selectedDetail.feedback.length === 0 ? (
+                <p className="text-xs text-[#4F493C]">No leader feedback recorded in this period.</p>
+              ) : (
+                selectedDetail.feedback.slice(0, 10).map((f, i) => (
+                  <div key={f.rawType || i} className="flex items-start gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2">
+                    <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold shrink-0 ${f.delta > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                      {f.delta > 0 ? '+1' : '-1'}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-[#1D1D1F]">{f.reason}</div>
+                      <div className="text-[11px] text-[#4F493C]">By {f.leaderName} • {f.dateKey}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       <section className="w-full max-w-md flex flex-col gap-5">
         {/* Centered Header matching Stitch */}
         <header className="relative flex items-center justify-center min-h-[40px]">
@@ -244,6 +371,12 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
               {renderPodiumSlot(p3, 3, false)}
             </section>
 
+            {rankings.length > 0 && (
+              <p className="text-center text-[11px] text-[#4F493C] -mt-2">
+                Tap any staff member to view score breakdown
+              </p>
+            )}
+
             {/* Column Labels + Ranked List (#4+) */}
             <section className="flex flex-col gap-2">
               <div className="grid grid-cols-[44px_1fr_auto] items-center px-4 text-xs font-semibold text-[#1D1D1F]">
@@ -262,12 +395,14 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                     const rank = idx + 4;
                     const isMe = namesMatch(item.staff, staffName);
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={item.staff}
-                        className={`rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                        onClick={() => setSelectedDetailStaff(item.staff)}
+                        className={`w-full text-left rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
                           isMe
                             ? 'bg-[#1D1D1F] text-[#F6F1E4]'
-                            : 'bg-[#F6F1E4] border border-[#CFC2A3] text-[#1D1D1F]'
+                            : 'bg-[#F6F1E4] border border-[#CFC2A3] text-[#1D1D1F] hover:border-[#1D1D1F]'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
@@ -281,14 +416,19 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                           >
                             {item.staff.charAt(0).toUpperCase()}
                           </span>
-                          <span className="text-sm font-semibold truncate">
-                            {item.staff}{isMe ? ' (YOU)' : ''}
-                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold truncate">
+                              {item.staff}{isMe ? ' (YOU)' : ''}
+                            </div>
+                            <div className={`font-mono text-[10px] truncate ${isMe ? 'text-[#CFC2A3]' : 'text-[#4F493C]'}`}>
+                              {item.accuracy}% • {item.ptsPerShift}/shift • {item.streak}d
+                            </div>
+                          </div>
                         </div>
-                        <span className="font-mono text-xs shrink-0">
-                          {item.totalPoints} {Math.abs(item.totalPoints) === 1 ? 'point' : 'points'}
+                        <span className="font-mono text-xs font-semibold shrink-0">
+                          {item.totalPoints} {Math.abs(item.totalPoints) === 1 ? 'pt' : 'pts'}
                         </span>
-                      </div>
+                      </button>
                     );
                   })
                 )}
@@ -306,14 +446,21 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                 {myRank ? `#${myRank.rank} • ${myRank.totalPoints} pts` : 'Not set yet'}
               </span>
             </div>
-            {myActivity.length === 0 ? (
+            {myRank && (
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 text-[11px] font-semibold text-[#4F493C]">
+                Routine+Overall Good: +{myRank.routinePoints} • Journal: +{myRank.journalPoints} • Leader: +{myRank.leaderPositive}/-{myRank.leaderDeductions}
+              </div>
+            )}
+            {(!myRank || myRank.feedback.length === 0) ? (
               <p className="text-xs text-[#4F493C]">
-                Not set yet — no points or feedback recorded for {staffName || 'you'} in this period.
+                {myRank
+                  ? 'No leader notes recorded yet for this period.'
+                  : 'Not set yet — complete Routine Checkup (verified Good in Overall) or Daily Journal to earn points.'}
               </p>
             ) : (
               <div className="space-y-2">
-                {myActivity.slice(0, 15).map((item) => (
-                  <div key={item.rawType} className="flex items-start gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2.5">
+                {myRank.feedback.slice(0, 15).map((item, idx) => (
+                  <div key={item.rawType || idx} className="flex items-start gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2.5">
                     <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold shrink-0 ${item.delta > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                       {item.delta > 0 ? '+1' : '-1'}
                     </span>
@@ -402,10 +549,11 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#4F493C] mb-1">
-                Reason / Feedback
+                Reason / Feedback (Required)
               </label>
               <textarea
                 rows={2}
+                required
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Write what they did perfectly or what needs improvement..."
@@ -429,7 +577,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
             {filteredScoreRows.length > 0 && (
               <div className="pt-3 border-t border-[#CFC2A3] space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">Recent Activity</div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">Recent Leader Scores</div>
                 {filteredScoreRows.slice(0, 12).map((item) => (
                   <div key={item.rawType} className="flex items-center gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2">
                     <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold shrink-0 ${item.delta > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
@@ -437,7 +585,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="text-xs font-semibold text-[#1D1D1F] truncate">{item.staffName}</div>
-                      <div className="text-[11px] text-[#4F493C] truncate">{item.reason} • {item.dateKey}</div>
+                      <div className="text-[11px] text-[#4F493C] truncate">{item.note || item.reason} • {item.dateKey}</div>
                     </div>
                     <button
                       type="button"

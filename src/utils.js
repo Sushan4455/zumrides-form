@@ -388,6 +388,166 @@ export function computeLeaderboard(scoreRows = [], baseStaff = [], todayKey = ge
   return Array.from(map.values()).sort((a, b) => b.totalPoints - a.totalPoints || a.staff.localeCompare(b.staff));
 }
 
+export function computeRichLeaderboard({
+  scoreRows = [],
+  taskRows = [],
+  journalRows = [],
+  timeframe = 'daily',
+  todayKey = getLocalDateKey(),
+} = {}) {
+  const monthPrefix = todayKey.slice(0, 7);
+  const inRange = (dateKey) => {
+    if (!dateKey) return false;
+    if (timeframe === 'daily') return dateKey === todayKey;
+    if (timeframe === 'monthly') return dateKey.startsWith(monthPrefix);
+    return true;
+  };
+  const normCycle = (cid) => String(cid || '').trim().replace(/^#/, '').toLowerCase();
+  const toDateKey = (row) => {
+    if (row.dateKey) return row.dateKey;
+    if (row.date_key) return row.date_key;
+    if (row.created_at) return getLocalDateKey(new Date(row.created_at));
+    return todayKey;
+  };
+
+  // Map (dateKey::cycleId) -> { hasGood, hasIssue } for Overall Checkup
+  const overallStatusMap = new Map();
+  taskRows.forEach((row) => {
+    if (row.task_type !== 'Overall Checkup') return;
+    const dk = toDateKey(row);
+    if (!inRange(dk)) return;
+    const cid = normCycle(row.cycle_id);
+    if (!cid) return;
+    const key = `${dk}::${cid}`;
+    const cur = overallStatusMap.get(key) || { hasGood: false, hasIssue: false };
+    if (row.condition === 'issue') cur.hasIssue = true;
+    else cur.hasGood = true;
+    overallStatusMap.set(key, cur);
+  });
+
+  const map = new Map();
+  const ensure = (name) => {
+    const clean = String(name || '').trim();
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        staff: clean,
+        totalPoints: 0,
+        routinePoints: 0,
+        routineUnverified: 0,
+        journalPoints: 0,
+        leaderPositive: 0,
+        leaderDeductions: 0,
+        shiftDates: new Set(),
+        deductionDates: new Set(),
+        latestShift: '',
+        feedback: [],
+      });
+    }
+    return map.get(key);
+  };
+
+  // 1. Routine Checkup: +1 ONLY if Overall Checkup for that cycle on that date is GOOD (and no issue)
+  const seenRoutine = new Set();
+  taskRows.forEach((row) => {
+    if (row.task_type !== 'Routine Checkup') return;
+    const dk = toDateKey(row);
+    if (!inRange(dk)) return;
+    const cid = normCycle(row.cycle_id);
+    const staff = String(row.staff_name || '').trim();
+    if (!cid || !staff) return;
+    const uniq = `${dk}::${staff.toLowerCase()}::${cid}`;
+    if (seenRoutine.has(uniq)) return;
+    seenRoutine.add(uniq);
+
+    const item = ensure(staff);
+    if (!item) return;
+    item.shiftDates.add(dk);
+
+    const ov = overallStatusMap.get(`${dk}::${cid}`);
+    const isGoodVerified = Boolean(ov && ov.hasGood && !ov.hasIssue && row.condition !== 'issue');
+    if (isGoodVerified) {
+      item.routinePoints += 1;
+      item.totalPoints += 1;
+    } else {
+      item.routineUnverified += 1;
+    }
+  });
+
+  // 2. Daily Journal: Auto +1 per day (max 1 per staff per day)
+  const seenJournal = new Set();
+  journalRows.forEach((row) => {
+    const dk = toDateKey(row);
+    if (!inRange(dk)) return;
+    const staff = String(row.staffName || '').trim();
+    if (!staff) return;
+    const item = ensure(staff);
+    if (!item) return;
+    item.shiftDates.add(dk);
+    if (row.shift) item.latestShift = row.shift;
+
+    const uniq = `${dk}::${staff.toLowerCase()}`;
+    if (seenJournal.has(uniq)) return;
+    seenJournal.add(uniq);
+    item.journalPoints += 1;
+    item.totalPoints += 1;
+  });
+
+  // 3. Leader Scores (+1 Perfect / -1 Deduct)
+  scoreRows.forEach((row) => {
+    const dk = toDateKey(row);
+    if (!inRange(dk)) return;
+    const item = ensure(row.staffName);
+    if (!item) return;
+    item.shiftDates.add(dk);
+    if (row.delta > 0) {
+      item.leaderPositive += row.delta;
+    } else if (row.delta < 0) {
+      item.leaderDeductions += Math.abs(row.delta);
+      item.deductionDates.add(dk);
+    }
+    item.totalPoints += row.delta;
+    item.feedback.push({
+      delta: row.delta,
+      reason: row.note || row.reason || (row.delta > 0 ? 'Worked perfectly' : 'Needs improvement'),
+      leaderName: row.leaderName || 'Team Leader',
+      dateKey: dk,
+      rawType: row.rawType,
+    });
+  });
+
+  return Array.from(map.values())
+    .map((item) => {
+      const positive = item.routinePoints + item.leaderPositive;
+      const evaluated = item.routinePoints + item.routineUnverified + item.leaderPositive + item.leaderDeductions;
+      const accuracy = evaluated > 0 ? Math.round((positive / evaluated) * 100) : 100;
+      const shiftCount = Math.max(1, item.shiftDates.size);
+      const ptsPerShift = Number((item.totalPoints / shiftCount).toFixed(1));
+      const sortedDates = Array.from(item.shiftDates).sort().reverse();
+      let streak = 0;
+      for (const dk of sortedDates) {
+        if (item.deductionDates.has(dk)) break;
+        streak += 1;
+      }
+      return {
+        staff: item.staff,
+        totalPoints: item.totalPoints,
+        routinePoints: item.routinePoints,
+        routineUnverified: item.routineUnverified,
+        journalPoints: item.journalPoints,
+        leaderPositive: item.leaderPositive,
+        leaderDeductions: item.leaderDeductions,
+        accuracy,
+        ptsPerShift,
+        streak,
+        latestShift: item.latestShift || 'Assigned Shift',
+        feedback: item.feedback,
+      };
+    })
+    .sort((a, b) => b.totalPoints - a.totalPoints || b.accuracy - a.accuracy || a.staff.localeCompare(b.staff));
+}
+
 export function playNotificationSound() {
   try {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
