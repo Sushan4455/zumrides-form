@@ -115,6 +115,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
   // For Maintenance - known issues lookup
   const [cycleIssues, setCycleIssues] = useState({});
   const [knownIssueAlert, setKnownIssueAlert] = useState('');
+  const [existingOverallCycles, setExistingOverallCycles] = useState(() => new Set());
 
   // For Home Cycle - tomorrow's Check Key Place notifications (items taken on a previous date)
   const [pendingKeyReminders, setPendingKeyReminders] = useState([]);
@@ -140,6 +141,53 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       }
     } catch {}
   }, [cycles, taskType]);
+
+  // Real-time duplicate Cycle ID check for Overall Checkup
+  useEffect(() => {
+    if (taskType !== 'overall') return;
+    const loadExistingOverall = async () => {
+      try {
+        const { start, end } = getCurrentShiftWindow();
+        const { data } = await supabase
+          .from('tasks')
+          .select('cycle_id, task_type')
+          .gte('created_at', start)
+          .lt('created_at', end);
+        const set = new Set();
+        (data || []).forEach(r => {
+          if (r.task_type === 'Overall Checkup' || r.task_type === 'Routine Checkup') {
+            const clean = String(r.cycle_id || '').trim().replace(/^#/, '').toLowerCase();
+            if (clean) set.add(clean);
+          }
+        });
+        setExistingOverallCycles(set);
+      } catch {}
+    };
+    loadExistingOverall();
+    const channel = supabase
+      .channel('web-overall-dup-check')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, loadExistingOverall)
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [taskType]);
+
+  const getOverallDuplicateMsg = (row) => {
+    if (taskType !== 'overall') return '';
+    const clean = String(row.cycleId || '').trim().replace(/^#/, '').toLowerCase();
+    if (!clean) return '';
+    if (existingOverallCycles.has(clean)) {
+      return `Cycle #${row.cycleId.trim().replace(/^#/, '')} is already entered today.`;
+    }
+    const dupInForm = cycles.some(
+      other => other.id !== row.id && String(other.cycleId || '').trim().replace(/^#/, '').toLowerCase() === clean
+    );
+    if (dupInForm) {
+      return `Cycle #${row.cycleId.trim().replace(/^#/, '')} is already entered in another cycle card.`;
+    }
+    return '';
+  };
 
   useEffect(() => {
     const fetchDependencies = async () => {
@@ -748,6 +796,28 @@ export default function TaskForm({ taskType, staffName, onBack }) {
         if (tasksToInsert.length > 0) {
           const { error } = await supabase.from('tasks').insert(tasksToInsert);
           if (error) throw error;
+          // Automatically mirror Routine Checkup cycles into Overall Checkup (deduplicated)
+          const routineRows = tasksToInsert.filter(r => r.task_type === 'Routine Checkup');
+          if (routineRows.length > 0) {
+            try {
+              const { start, end } = getCurrentShiftWindow();
+              const { data: existingOv } = await supabase
+                .from('tasks')
+                .select('cycle_id')
+                .eq('task_type', 'Overall Checkup')
+                .gte('created_at', start)
+                .lt('created_at', end);
+              const existingSet = new Set(
+                (existingOv || []).map(r => String(r.cycle_id || '').trim().replace(/^#/, '').toLowerCase())
+              );
+              const overallMirror = routineRows
+                .filter(r => !existingSet.has(String(r.cycle_id || '').trim().replace(/^#/, '').toLowerCase()))
+                .map(r => ({ ...r, task_type: 'Overall Checkup' }));
+              if (overallMirror.length > 0) {
+                await supabase.from('tasks').insert(overallMirror);
+              }
+            } catch {}
+          }
         }
         if (maintToInsert.length > 0) {
           const { error } = await supabase.from('maintenance').insert(maintToInsert);
@@ -1393,15 +1463,31 @@ export default function TaskForm({ taskType, staffName, onBack }) {
               <>
                 <div className="mb-4">
                   <label className="block text-sm text-gray-500 mb-1">Cycle ID</label>
-                  <input
-                    required
-                    type="text"
-                    list={`cycle-suggestions-${cycle.id}`}
-                    className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900 font-medium"
-                    placeholder="e.g. 101"
-                    value={cycle.cycleId}
-                    onChange={e => updateCycle(cycle.id, 'cycleId', e.target.value)}
-                  />
+                  {(() => {
+                    const dupMsg = getOverallDuplicateMsg(cycle);
+                    return (
+                      <>
+                        <input
+                          required
+                          type="text"
+                          list={`cycle-suggestions-${cycle.id}`}
+                          className={`w-full p-4 rounded-xl outline-none text-gray-900 font-medium ${
+                            dupMsg
+                              ? 'bg-red-50 border-2 border-red-600 focus:ring-2 focus:ring-red-600'
+                              : 'bg-gray-100 border-none focus:ring-2 focus:ring-black'
+                          }`}
+                          placeholder="e.g. 101"
+                          value={cycle.cycleId}
+                          onChange={e => updateCycle(cycle.id, 'cycleId', e.target.value)}
+                        />
+                        {dupMsg && (
+                          <div className="mt-2 border-l-4 border-red-600 bg-red-50 text-red-700 text-xs font-semibold px-3 py-1.5 rounded-r-lg">
+                            {dupMsg}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                   {(assignedCycles.length > 0 || eligibleCycles.length > 0) && (
                     <datalist id={`cycle-suggestions-${cycle.id}`}>
                       {assignedCycles.map((cId, i) => (

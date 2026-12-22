@@ -579,13 +579,15 @@ function App() {
           </div>
 
           <div className="pt-2 flex items-center justify-center flex-wrap gap-2.5 text-xs text-gray-400">
-            <button
-              type="button"
-              onClick={openAdmin}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-gray-200/70 hover:text-gray-700 transition font-medium"
-            >
-              <ShieldCheck size={14} /> Admin Console
-            </button>
+            {['sushan', 'sandesh', 'anuj', 'kabir'].includes(String(staffName || '').trim().toLowerCase().split(/\s+/)[0]) && (
+              <button
+                type="button"
+                onClick={openAdmin}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-gray-200/70 hover:text-gray-700 transition font-medium"
+              >
+                <ShieldCheck size={14} /> Admin Console
+              </button>
+            )}
             {pushStatus !== 'unsupported' && pushStatus !== 'denied' && import.meta.env.VITE_VAPID_PUBLIC_KEY && (
               <button
                 type="button"
