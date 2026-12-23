@@ -1,0 +1,16 @@
+export const COLORS = {
+  bg: '#EAE0C8',
+  card: '#F6F1E4',
+  input: '#E2D6BA',\n  cardAlt: '#E2D6BA',
+  border: '#CFC2A3',
+  text: '#1D1D1F',
+  muted: '#4F493C',
+  subtle: '#6E6656',
+  primary: '#1D1D1F',
+  onPrimary: '#F6F1E4',
+  danger: '#B91C1C',
+  success: '#166534',
+  successBg: '#DCFCE7',
+  amber: '#B45309',
+  amberBg: '#FEF3C7',
+};

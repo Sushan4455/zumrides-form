@@ -3094,8 +3094,8 @@ export default function AdminDashboard({ onExitAdmin }) {
             </button>
           </div>
           {activeTab === 'reports' && (
-            <div className="flex flex-wrap sm:flex-nowrap gap-2 items-center w-full sm:w-auto">
-              <div className="flex-1 sm:flex-initial flex items-center bg-[#E2D6BA] border border-[#CFC2A3] rounded-full px-3.5 py-1.5 gap-2 transition justify-between sm:justify-start">
+            <div className="flex flex-nowrap gap-2 items-center w-full sm:w-auto">
+              <div className="flex-1 min-w-0 sm:flex-initial flex items-center bg-[#E2D6BA] border border-[#CFC2A3] rounded-full px-3 py-1.5 gap-2 transition justify-between sm:justify-start">
                 <div className="flex items-center gap-2 w-full">
                   <Calendar size={14} className="text-[#4F493C] shrink-0" />
                   <input 
@@ -3107,7 +3107,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                         setSelectedDate(new Date(y, m - 1, d));
                       }
                     }}
-                    className="bg-transparent border-none text-[#1D1D1F] font-mono text-xs font-medium outline-none cursor-pointer w-full"
+                    className="bg-transparent border-none text-[#1D1D1F] font-mono text-xs font-medium outline-none cursor-pointer w-full min-w-0"
                   />
                 </div>
               </div>
@@ -3115,17 +3115,18 @@ export default function AdminDashboard({ onExitAdmin }) {
                 type="button"
                 disabled={isSavingReport}
                 onClick={handleManualSaveReport}
-                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#F6F1E4] hover:bg-[#E2D6BA] text-[#1D1D1F] border border-[#CFC2A3] rounded-full text-xs font-medium transition active:scale-[0.98] disabled:opacity-50"
+                className="shrink-0 flex items-center justify-center gap-1.5 w-9 h-9 sm:w-auto sm:h-auto sm:px-4 sm:py-1.5 bg-[#F6F1E4] hover:bg-[#E2D6BA] text-[#1D1D1F] border border-[#CFC2A3] rounded-full text-xs font-medium transition active:scale-[0.98] disabled:opacity-50"
+                title="Save report"
               >
                 {isSavingReport ? <Loader2 size={14} className="animate-spin" /> : reportSavedFeedback ? <Check size={14} className="text-[#166534]" /> : <Save size={14} strokeWidth={1.8} />}
-                {isSavingReport ? 'Saving...' : reportSavedFeedback || 'Save Report'}
+                <span className="hidden sm:inline">{isSavingReport ? 'Saving...' : reportSavedFeedback || 'Save Report'}</span>
               </button>
               <button
                 onClick={generatePDF}
-                className="flex items-center justify-center gap-1.5 px-4 py-1.5 bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] rounded-full text-xs font-medium transition active:scale-[0.98]"
+                className="shrink-0 flex items-center justify-center gap-1.5 h-9 px-3.5 sm:h-auto sm:px-4 sm:py-1.5 bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] rounded-full text-xs font-medium transition active:scale-[0.98]"
                 title="Export the complete report and operational details as a PDF"
               >
-                <Download size={14} strokeWidth={1.8} /> Export Full Report
+                <Download size={14} strokeWidth={1.8} /> <span className="sm:hidden">Export</span><span className="hidden sm:inline">Export Full Report</span>
               </button>
             </div>
           )}
