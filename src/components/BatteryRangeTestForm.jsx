@@ -93,9 +93,9 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
     );
   };
 
-  const startFiveMinTimer = (id) => {
+  const startTwoMinTimer = (id) => {
     setNowTick(Date.now());
-    updateCheckpoint(id, 'timerEndAt', Date.now() + 5 * 60 * 1000);
+    updateCheckpoint(id, 'timerEndAt', Date.now() + 2 * 60 * 1000);
   };
 
   const clearDraft = () => {
@@ -177,7 +177,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
           before_battery_percentage: r.start_battery_pct,
           before_voltage: r.start_voltage,
           odometer: r.immediate_odo || r.start_odo,
-          notes: `Start: ${r.start_odo}km/${r.start_voltage}V/${r.start_battery_pct}% | Imm@${r.checkpoint_km}km: ${r.immediate_odo}km/${r.immediate_voltage}V/${r.immediate_battery_pct}% | +5m: ${r.after_5min_odo}km/${r.after_5min_voltage}V/${r.after_5min_battery_pct}%${r.notes ? ` | ${r.notes}` : ''}`,
+          notes: `Start: ${r.start_odo}km/${r.start_voltage}V/${r.start_battery_pct}% | Imm@${r.checkpoint_km}km: ${r.immediate_odo}km/${r.immediate_voltage}V/${r.immediate_battery_pct}% | +2m: ${r.after_5min_odo}km/${r.after_5min_voltage}V/${r.after_5min_battery_pct}%${r.notes ? ` | ${r.notes}` : ''}`,
         }));
         const { error: fbErr } = await supabase.from('battery_tests').insert(fallbackRows);
         if (fbErr) throw fbErr;
@@ -337,7 +337,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => startFiveMinTimer(cp.id)}
+                  onClick={() => startTwoMinTimer(cp.id)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition ${
                     timerRunning
                       ? 'bg-[#1D1D1F] text-[#F6F1E4] border-[#1D1D1F]'
@@ -347,7 +347,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
                   }`}
                 >
                   <Timer size={12} />
-                  {timerRunning ? formatCountdown(msLeft) : timerDone ? '5m Done!' : '5m Timer'}
+                  {timerRunning ? formatCountdown(msLeft) : timerDone ? '2m Done!' : '2m Timer'}
                 </button>
                 {checkpoints.length > 1 && (
                   <button
@@ -401,7 +401,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
             </div>
 
             <div>
-              <div className="text-xs font-bold text-[#1D1D1F] mb-1.5">After 5 Mins Rest</div>
+              <div className="text-xs font-bold text-[#1D1D1F] mb-1.5">After 2 Mins Rest</div>
               <div className="grid grid-cols-3 gap-2">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-[#4F493C] mb-1">Odo (km)</label>
