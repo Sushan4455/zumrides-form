@@ -1,7 +1,8 @@
 export const COLORS = {
   bg: '#EAE0C8',
   card: '#F6F1E4',
-  input: '#E2D6BA',\n  cardAlt: '#E2D6BA',
+  input: '#E2D6BA',
+  cardAlt: '#E2D6BA',
   border: '#CFC2A3',
   text: '#1D1D1F',
   muted: '#4F493C',
