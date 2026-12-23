@@ -10,6 +10,8 @@ export const SHEETS_MAINTENANCE_URL = import.meta.env.VITE_SHEETS_MAINTENANCE_UR
 export const SHEETS_BATTERY_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY_TEST_URL ||
   'https://script.google.com/macros/s/AKfycbx-YotEtl1_mprMd4smqhHnxV_iBHlegHIvdtvgajVZU1nv290OtaSsKbu76XxSx_Yc4w/exec';
 
+export const SHEETS_DEEP_CLEANING_URL = import.meta.env.VITE_SHEETS_DEEP_CLEANING_URL || SHEETS_FORM_URL;
+
 export async function saveToSheet(payload, url = SHEETS_FORM_URL) {
   const formData = new FormData();
   formData.append('data', JSON.stringify(payload));

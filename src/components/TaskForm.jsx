@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2, ScanLine } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { saveToSheet, SHEETS_BATTERY_TEST_URL, SHEETS_FORM_URL, SHEETS_MAINTENANCE_URL } from '../utils/persistence';
+import { saveToSheet, SHEETS_BATTERY_TEST_URL, SHEETS_DEEP_CLEANING_URL, SHEETS_FORM_URL, SHEETS_MAINTENANCE_URL } from '../utils/persistence';
 import QrScannerModal from './QrScannerModal';
 import {
   getCurrentShiftWindow,
@@ -37,6 +37,13 @@ const PARTS_LIST = [
   { name: 'Display', color: '#6366f1' },
   { name: 'Nut', color: '#8b5cf6' },
   { name: 'Chain', color: '#ef4444' }
+];
+
+const DEEP_CLEANING_PARTS = [
+  'Frame & Body Wash', 'Basket', 'Chain & Drivetrain', 'Wheels & Spokes',
+  'Tires & Air', 'Front Brake', 'Rear Brake', 'Lights & Horn',
+  'Display & Controls', 'Seat & Pedals', 'Battery Compartment',
+  'GPS / IoT Cleaning', 'Sticker / Branding', 'Nut & Bolt Tightening'
 ];
 
 const SwapTimer = ({ startTime, isFinished, onReadyStateChange }) => {
@@ -80,6 +87,9 @@ const getEmptyCycleRow = (taskType) => {
   }
   if (taskType === 'battery_test') {
     return { id: Date.now(), batteryId: '', actualBatteryPercentage: '', actualVoltage: '', status: 'rest office', startTime: '', endTime: '', beforeBatteryPercentage: '', beforeVoltage: '', odometer: '', notes: '' };
+  }
+  if (taskType === 'deep_cleaning') {
+    return { id: Date.now(), cycleId: '', gpsStatus: 'Working', iotStatus: 'Online', scratchStatus: 'No Scratch', scratchNotes: '', partsChecked: [], odometer: '', condition: 'good', issue: '' };
   }
   return { id: Date.now(), cycleId: '', condition: 'good', issue: '', partsChecked: [], category: '', fixDescription: '', odometer: '', status: 'Repaired' };
 };
@@ -680,6 +690,7 @@ export default function TaskForm({ taskType, staffName, onBack }) {
     if (taskType === 'routine') niceTaskName = 'Routine Checkup';
 
     if (taskType === 'overall') { niceTaskName = 'Overall Checkup'; stationName = 'Dillibazar'; }
+    if (taskType === 'deep_cleaning') { niceTaskName = 'Deep Cleaning'; stationName = 'Dillibazar'; }
     if (taskType === 'maintenance') niceTaskName = 'Maintenance';
     if (taskType === 'home_cycle') niceTaskName = 'Home Cycle';
     if (taskType === 'home_battery_swap') niceTaskName = 'Home Battery Swap';
@@ -747,6 +758,30 @@ export default function TaskForm({ taskType, staffName, onBack }) {
             fix_description: c.fixDescription.trim(),
             staff_name: staffName,
             status: c.status || 'Repaired'
+          });
+        }
+      } else if (taskType === 'deep_cleaning') {
+        if (c.cycleId && c.cycleId.trim()) {
+          const summaryBits = [
+            `GPS: ${c.gpsStatus || 'Working'}`,
+            `IoT: ${c.iotStatus || 'Online'}`,
+            `Scratches: ${c.scratchStatus || 'No Scratch'}${c.scratchNotes?.trim() ? ` (${c.scratchNotes.trim()})` : ''}`,
+          ];
+          if (c.condition === 'issue' && c.issue?.trim()) summaryBits.push(`Issue: ${c.issue.trim()}`);
+          const hasAutoIssue =
+            c.condition === 'issue' ||
+            c.gpsStatus === 'Not Working' ||
+            c.iotStatus === 'Offline' ||
+            c.scratchStatus === 'Heavy Scratch';
+          tasksToInsert.push({
+            staff_name: staffName,
+            task_type: 'Deep Cleaning',
+            station_name: stationName,
+            cycle_id: c.cycleId.trim(),
+            condition: hasAutoIssue ? 'issue' : 'good',
+            issue: summaryBits.join(' | '),
+            parts_checked: (c.partsChecked || []).join(', '),
+            odometer: c.odometer ? c.odometer.trim() : ''
           });
         }
       } else if (taskType === 'battery_test') {
@@ -917,6 +952,25 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       if (homeCyclesToInsert.length > 0) sheetWrites.push(saveToSheet({ homeCycles: homeCyclesToInsert }, SHEETS_MAINTENANCE_URL));
       if (batterySwapsToInsert.length > 0) sheetWrites.push(saveToSheet({ batterySwaps: batterySwapsToInsert }, SHEETS_MAINTENANCE_URL));
       if (batteryTestsToInsert.length > 0) sheetWrites.push(saveToSheet({ batteryTests: batteryTestsToInsert }, SHEETS_BATTERY_TEST_URL));
+      if (taskType === 'deep_cleaning') {
+        const dcSheetRows = processedCycles
+          .filter(c => c.cycleId && c.cycleId.trim())
+          .map(c => ({
+            timestamp,
+            staffName,
+            cycleId: c.cycleId.trim(),
+            gpsStatus: c.gpsStatus || 'Working',
+            iotStatus: c.iotStatus || 'Online',
+            scratchStatus: c.scratchStatus || 'No Scratch',
+            scratchNotes: (c.scratchNotes || '').trim(),
+            partsChecked: (c.partsChecked || []).join(', '),
+            partsCount: (c.partsChecked || []).length,
+            odometer: (c.odometer || '').trim(),
+            condition: c.condition === 'issue' ? 'Has Issue' : 'All Good',
+            issue: (c.issue || '').trim(),
+          }));
+        if (dcSheetRows.length > 0) sheetWrites.push(saveToSheet({ deepCleaning: dcSheetRows }, SHEETS_DEEP_CLEANING_URL));
+      }
       const payloadRecords = sheetsRecords.map(r => ({
         ...r,
         sheetTarget: taskType === 'maintenance' ? 'repaired' : undefined
@@ -1431,6 +1485,170 @@ export default function TaskForm({ taskType, staffName, onBack }) {
                   <label className="block text-sm text-gray-500 mb-1">Notes</label>
                   <textarea rows="2" className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900" placeholder="Additional notes..." value={cycle.notes} onChange={e => updateCycle(cycle.id, 'notes', e.target.value)} />
                 </div>
+              </>
+            ) : taskType === 'deep_cleaning' ? (
+              <>
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1">Cycle ID</label>
+                  <div className="flex gap-2">
+                    <input
+                      required
+                      type="text"
+                      className="flex-1 p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900 font-medium"
+                      placeholder="e.g. 101"
+                      value={cycle.cycleId}
+                      onChange={e => updateCycle(cycle.id, 'cycleId', e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setScanTarget({ cycleRowId: cycle.id, field: 'cycleId', fieldType: 'cycle', defaultMode: 'qr', title: 'Scan Cycle ID' })}
+                      className="px-4 rounded-xl bg-black text-white text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <ScanLine size={16} /> Scan
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1.5">GPS Status</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['Working', 'Not Working'].map(opt => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => updateCycle(cycle.id, 'gpsStatus', opt)}
+                        className={`py-3 rounded-xl text-xs font-semibold transition ${
+                          cycle.gpsStatus === opt
+                            ? (opt === 'Working' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white')
+                            : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1.5">IoT Status</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {['Online', 'Offline'].map(opt => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => updateCycle(cycle.id, 'iotStatus', opt)}
+                        className={`py-3 rounded-xl text-xs font-semibold transition ${
+                          cycle.iotStatus === opt
+                            ? (opt === 'Online' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white')
+                            : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1.5">Body & Overall Scratches</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {['No Scratch', 'Minor Scratch', 'Heavy Scratch'].map(opt => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => updateCycle(cycle.id, 'scratchStatus', opt)}
+                        className={`py-2.5 rounded-xl text-xs font-semibold transition ${
+                          cycle.scratchStatus === opt
+                            ? (opt === 'No Scratch' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white')
+                            : 'bg-gray-100 text-gray-700'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+                  {cycle.scratchStatus && cycle.scratchStatus !== 'No Scratch' && (
+                    <input
+                      type="text"
+                      className="w-full mt-2 p-3.5 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900 text-sm"
+                      placeholder="Where are the scratches / dents?"
+                      value={cycle.scratchNotes || ''}
+                      onChange={e => updateCycle(cycle.id, 'scratchNotes', e.target.value)}
+                    />
+                  )}
+                </div>
+
+                <div className="mb-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-gray-500">Deep Cleaning & Parts Checked</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allSelected = (cycle.partsChecked || []).length === DEEP_CLEANING_PARTS.length;
+                        updateCycle(cycle.id, 'partsChecked', allSelected ? [] : [...DEEP_CLEANING_PARTS]);
+                      }}
+                      className="text-xs font-semibold text-black underline"
+                    >
+                      {(cycle.partsChecked || []).length === DEEP_CLEANING_PARTS.length ? 'Clear All' : 'Select All'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {DEEP_CLEANING_PARTS.map(part => {
+                      const active = (cycle.partsChecked || []).includes(part);
+                      return (
+                        <button
+                          key={part}
+                          type="button"
+                          onClick={() => {
+                            const list = cycle.partsChecked || [];
+                            updateCycle(cycle.id, 'partsChecked', active ? list.filter(p => p !== part) : [...list, part]);
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${
+                            active ? 'bg-black text-white' : 'bg-gray-100 text-gray-700'
+                          }`}
+                        >
+                          {part}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1">Odometer (Optional)</label>
+                  <input
+                    type="text"
+                    className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900"
+                    placeholder="km"
+                    value={cycle.odometer || ''}
+                    onChange={e => updateCycle(cycle.id, 'odometer', e.target.value)}
+                  />
+                </div>
+
+                <div className="mb-4">
+                  <label className="block text-sm text-gray-500 mb-1">Overall Condition</label>
+                  <select
+                    className="w-full p-4 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900 appearance-none"
+                    value={cycle.condition}
+                    onChange={e => updateCycle(cycle.id, 'condition', e.target.value)}
+                  >
+                    <option value="good">All Good</option>
+                    <option value="issue">Has Issue</option>
+                  </select>
+                </div>
+
+                {cycle.condition === 'issue' && (
+                  <div className="mb-4">
+                    <label className="block text-sm text-gray-500 mb-1">Issue / Remarks</label>
+                    <textarea
+                      rows={2}
+                      className="w-full p-3.5 rounded-xl bg-gray-100 border-none outline-none focus:ring-2 focus:ring-black text-gray-900 text-sm"
+                      placeholder="Describe any remaining issue..."
+                      value={cycle.issue || ''}
+                      onChange={e => updateCycle(cycle.id, 'issue', e.target.value)}
+                    />
+                  </div>
+                )}
               </>
             ) : (taskType === 'battery_swap' || taskType === 'home_battery_swap') ? (
               <>

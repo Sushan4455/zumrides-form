@@ -40,6 +40,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const [assignedRows, setAssignedRows] = useState([]);
   const [routineRows, setRoutineRows] = useState([]);
   const [overallRows, setOverallRows] = useState([]);
+  const [deepCleaningRows, setDeepCleaningRows] = useState([]);
   const [homeCycleRows, setHomeCycleRows] = useState([]);
   const [maintRows, setMaintRows] = useState([]);
   const [resolvedIds, setResolvedIds] = useState(() => new Set());
@@ -106,6 +107,7 @@ export default function ReportsForm({ staffName, onBack }) {
       const dayTasks = dayTasksRes.data || [];
       setRoutineRows(dayTasks.filter(r => r.task_type === 'Routine Checkup'));
       setOverallRows(dayTasks.filter(r => r.task_type === 'Overall Checkup'));
+      setDeepCleaningRows(dayTasks.filter(r => r.task_type === 'Deep Cleaning'));
       setHomeCycleRows(dayHomeRes.data || []);
       setMaintRows(dayMaintRes.data || []);
 
@@ -246,6 +248,7 @@ export default function ReportsForm({ staffName, onBack }) {
       const { error } = await supabase.from('tasks').delete().eq('id', row.id);
       if (error) throw error;
       if (listType === 'routine') setRoutineRows(prev => prev.filter(r => r.id !== row.id));
+      else if (listType === 'deep_cleaning') setDeepCleaningRows(prev => prev.filter(r => r.id !== row.id));
       else setOverallRows(prev => prev.filter(r => r.id !== row.id));
     } catch (err) {
       setStatusMsg(err?.message || 'Failed to delete record.');
@@ -456,6 +459,14 @@ export default function ReportsForm({ staffName, onBack }) {
                   (idx) => handleDeleteTaskRow(overallRows[idx], 'overall'),
                   null,
                   (idx) => isIssueUnresolved(overallRows[idx]) ? () => handleMarkSolved(overallRows[idx]) : null
+                )}
+                {renderTableCard(
+                  'Deep Cleaning',
+                  ['Staff', 'Cycle', 'Status', 'GPS / IoT / Details'],
+                  deepCleaningRows.map(r => [r.staff_name, `#${r.cycle_id}`, isIssueUnresolved(r) ? 'Issue' : 'Good', r.issue || r.parts_checked || '—']),
+                  (idx) => handleDeleteTaskRow(deepCleaningRows[idx], 'deep_cleaning'),
+                  null,
+                  (idx) => isIssueUnresolved(deepCleaningRows[idx]) ? () => handleMarkSolved(deepCleaningRows[idx]) : null
                 )}
                 {renderTableCard(
                   'Home Cycle',

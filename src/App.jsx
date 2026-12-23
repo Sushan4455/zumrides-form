@@ -386,6 +386,7 @@ function App() {
     { key: 'routine', label: 'Routine', icon: ClipboardList, task: 'routine' },
     { key: 'pretask', label: 'Check List', icon: ClipboardList, task: 'pretask' },
     { key: 'overall', label: 'Overall', icon: ClipboardList, task: 'overall' },
+    { key: 'deep_cleaning', label: 'Deep Cleaning', icon: ClipboardList, task: 'deep_cleaning' },
     { key: 'maintenance', label: 'Maintenance', icon: ClipboardList, task: 'maintenance' },
     { key: 'battery_swap', label: 'Standard Battery Swap', icon: ClipboardList, task: 'battery_swap' },
     { key: 'home_battery_swap', label: 'Battery Swap', icon: ClipboardList, task: 'home_battery_swap' },

@@ -3736,6 +3736,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                       { key: 'routine', label: 'Routine' },
                       { key: 'pretask', label: 'Check List' },
                       { key: 'overall', label: 'Overall' },
+                      { key: 'deep_cleaning', label: 'Deep Cleaning' },
                       { key: 'station', label: 'Station' },
                       { key: 'maintenance', label: 'Maintenance' },
                       { key: 'battery_swap', label: 'Standard Battery Swap' },
@@ -3831,7 +3832,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                   
                   {/* Category Pills */}
                   <div className="flex gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                    {['All', 'Routine Checkup', 'Pre-Task Check', 'Overall Checkup', 'Station Visit', 'Maintenance', 'Battery Swap', 'Home Cycle', 'Battery Test'].map(filter => {
+                    {['All', 'Routine Checkup', 'Pre-Task Check', 'Overall Checkup', 'Deep Cleaning', 'Station Visit', 'Maintenance', 'Battery Swap', 'Home Cycle', 'Battery Test'].map(filter => {
                       const isSelected = dataFilter === filter;
                       return (
                         <button 
