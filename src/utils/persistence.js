@@ -13,8 +13,11 @@ export const SHEETS_BATTERY_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY_TEST_
 export const SHEETS_DEEP_CLEANING_URL = import.meta.env.VITE_SHEETS_DEEP_CLEANING_URL ||
   'https://script.google.com/macros/s/AKfycbwQmrM9Nh8d2ZWml2as74Lc3BwfWwlJAjwz9EvQcJUGknRT1cSEj7yUp65KD3k-PmU1/exec';
 
+export const SHEETS_BATTERY_RANGE_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY_RANGE_TEST_URL ||
+  SHEETS_BATTERY_TEST_URL;
+
 export async function saveToSheet(payload, url = SHEETS_FORM_URL) {
-  if (url === SHEETS_DEEP_CLEANING_URL) {
+  if (url === SHEETS_DEEP_CLEANING_URL || url === SHEETS_BATTERY_RANGE_TEST_URL) {
     await fetch(url, {
       method: 'POST',
       mode: 'no-cors',

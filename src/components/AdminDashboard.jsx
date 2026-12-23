@@ -3767,6 +3767,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                       { key: 'home_battery_swap', label: 'Home Battery Swap' },
                       { key: 'home_cycle', label: 'Home Cycle' },
                       { key: 'battery_test', label: 'Battery Test' },
+                      { key: 'battery_range_test', label: '3km Battery Test' },
                       { key: 'offline_cycles', label: 'Offline Cycles' },
                       { key: 'feedback', label: 'Cycle Feedback' }
                     ].map(form => {

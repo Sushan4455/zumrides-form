@@ -6,6 +6,7 @@ import OfflineCyclesForm from "./components/OfflineCyclesForm";
 import JournalForm from "./components/JournalForm";
 import LeaderboardForm from "./components/LeaderboardForm";
 import ReportsForm from "./components/ReportsForm";
+import BatteryRangeTestForm from "./components/BatteryRangeTestForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -374,6 +375,8 @@ function App() {
             />
           ) : selectedTask === 'offline_cycles' ? (
             <OfflineCyclesForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'battery_range_test' ? (
+            <BatteryRangeTestForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : (
             <TaskForm taskType={selectedTask} staffName={staffName} onBack={() => setSelectedTask(null)} />
           )}
@@ -392,6 +395,7 @@ function App() {
     { key: 'home_battery_swap', label: 'Battery Swap', icon: ClipboardList, task: 'home_battery_swap' },
     { key: 'home_cycle', label: 'Home Cycle', icon: ClipboardList, task: 'home_cycle' },
     { key: 'battery_test', label: 'Battery Test', icon: ClipboardList, task: 'battery_test' },
+    { key: 'battery_range_test', label: '3km Battery Test', icon: ClipboardList, task: 'battery_range_test' },
   ].filter(form => !hiddenForms[form.key]);
 
   const isSuperAdmin = ['mahesh', 'sushan'].includes(String(staffName || '').trim().toLowerCase().split(/\s+/)[0]);
