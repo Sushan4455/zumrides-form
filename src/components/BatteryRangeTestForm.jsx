@@ -93,7 +93,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
     );
   };
 
-  const startTwoMinTimer = (id) => {
+  const startRestTimer = (id) => {
     setNowTick(Date.now());
     updateCheckpoint(id, 'timerEndAt', Date.now() + 2 * 60 * 1000);
   };
@@ -196,6 +196,9 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
         immediateOdo: r.immediate_odo,
         immediateVoltage: r.immediate_voltage,
         immediateBatteryPct: r.immediate_battery_pct,
+        after2MinOdo: r.after_5min_odo,
+        after2MinVoltage: r.after_5min_voltage,
+        after2MinBatteryPct: r.after_5min_battery_pct,
         after5MinOdo: r.after_5min_odo,
         after5MinVoltage: r.after_5min_voltage,
         after5MinBatteryPct: r.after_5min_battery_pct,
@@ -337,7 +340,7 @@ export default function BatteryRangeTestForm({ staffName, onBack }) {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => startTwoMinTimer(cp.id)}
+                  onClick={() => startRestTimer(cp.id)}
                   className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold border transition ${
                     timerRunning
                       ? 'bg-[#1D1D1F] text-[#F6F1E4] border-[#1D1D1F]'
