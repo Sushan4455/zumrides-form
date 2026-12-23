@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import DocumentScanModal from './DocumentScanModal';
-import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX, parseJournalRow, JOURNAL_PREFIX, buildTeamLeaderType, parseTeamLeaderRow, TEAM_LEADER_SETTING_PREFIX } from '../utils';
+import { getCurrentShiftWindow, getDailyAssignments, getLocalDateKey, getStoredAssignments, saveStoredAssignments, parseLocalDateKey, formatDateKeyLabel, buildAdminNotifyType, parseAdminNotifyRow, ADMIN_NOTIFY_PREFIX, parseJournalRow, JOURNAL_PREFIX, buildTeamLeaderType, parseTeamLeaderRow, TEAM_LEADER_SETTING_PREFIX, LEADER_SCORE_PREFIX, LEADERBOARD_RESET_PREFIX, buildLeaderboardResetType } from '../utils';
 import {
   refineTextWithAI,
   refineReportParagraphsWithAI,
@@ -2319,6 +2319,23 @@ export default function AdminDashboard({ onExitAdmin }) {
     }
   };
 
+  const handleResetLeaderboard = async () => {
+    if (!window.confirm('Reset Daily, Weekly, Monthly, and All-Time leaderboard points to 0 for all staff?')) return;
+    try {
+      const nowMs = Date.now();
+      await supabase.from('schedule_overrides').delete().like('type', `${LEADER_SCORE_PREFIX}%`);
+      await supabase.from('schedule_overrides').delete().eq('date_key', 'GLOBAL').like('type', `${LEADERBOARD_RESET_PREFIX}%`);
+      const { error } = await supabase
+        .from('schedule_overrides')
+        .insert([{ date_key: 'GLOBAL', type: buildLeaderboardResetType(nowMs) }]);
+      if (error) throw error;
+      setTeamLeaderMsg('✅ Leaderboard reset to 0 for all staff');
+      setTimeout(() => setTeamLeaderMsg(''), 3500);
+    } catch (err) {
+      setTeamLeaderMsg('❌ ' + (err?.message || 'Failed to reset leaderboard'));
+    }
+  };
+
   const handleDeleteRecord = async (table, id) => {
     if (!window.confirm(`Are you sure you want to delete this record from ${table}? This cannot be undone.`)) return;
     
@@ -3200,6 +3217,13 @@ export default function AdminDashboard({ onExitAdmin }) {
                       className="px-4 py-2 rounded-xl bg-[#1D1D1F] hover:bg-[#2C2C2E] text-[#F6F1E4] text-xs font-semibold transition shrink-0"
                     >
                       Save Leader
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetLeaderboard}
+                      className="px-3.5 py-2 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-xs font-semibold transition shrink-0"
+                    >
+                      Reset Leaderboard
                     </button>
                   </div>
                   {teamLeaderMsg && <span className="text-xs font-semibold text-[#166534]">{teamLeaderMsg}</span>}

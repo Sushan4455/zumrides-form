@@ -87,7 +87,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           .limit(500),
         supabase
           .from('tasks')
-          .select('id, task_type, cycle_id, condition, staff_name, created_at')
+          .select('id, task_type, cycle_id, condition, issue, staff_name, created_at')
           .in('task_type', ['Routine Checkup', 'Overall Checkup'])
           .order('created_at', { ascending: false })
           .limit(1000),
@@ -315,6 +315,13 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                 <span className="font-mono text-xs font-bold text-emerald-700">+{selectedDetail.journalPoints}</span>
               </div>
               <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
+                <div>
+                  <div className="text-xs font-semibold text-[#1D1D1F]">Overall Issue Deductions</div>
+                  <div className="text-[10px] text-[#4F493C]">Auto -1 when Overall finds an issue</div>
+                </div>
+                <span className="font-mono text-xs font-bold text-red-700">-{selectedDetail.overallIssueDeductions || 0}</span>
+              </div>
+              <div className="rounded-xl bg-[#EAE0C8] px-3 py-2 flex items-center justify-between">
                 <div className="text-xs font-semibold text-[#1D1D1F]">Leader Perfect</div>
                 <span className="font-mono text-xs font-bold text-emerald-700">+{selectedDetail.leaderPositive}</span>
               </div>
@@ -326,12 +333,12 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
             <div className="space-y-2">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-[#4F493C]">
-                Recent Leader Feedback
+                All Point Reasons &amp; Deductions
               </div>
               {selectedDetail.feedback.length === 0 ? (
-                <p className="text-xs text-[#4F493C]">No leader feedback recorded in this period.</p>
+                <p className="text-xs text-[#4F493C]">No point reasons recorded in this period.</p>
               ) : (
-                selectedDetail.feedback.slice(0, 10).map((f, i) => (
+                selectedDetail.feedback.slice(0, 25).map((f, i) => (
                   <div key={f.rawType || i} className="flex items-start gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2">
                     <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold shrink-0 ${f.delta > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
                       {f.delta > 0 ? '+1' : '-1'}
@@ -465,6 +472,42 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
             </section>
           </>
         )}
+
+        {/* All Staff Point Reasons & Deductions (Transparent for everyone) */}
+        {(() => {
+          const allReasons = rankings
+            .flatMap(r => (r.feedback || []).map(f => ({ ...f, staffName: f.staffName || r.staff })))
+            .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+          return (
+            <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#1D1D1F]">All Staff Reasons &amp; Deductions</h2>
+                <span className="px-2.5 py-1 rounded-full bg-[#E2D6BA] border border-[#CFC2A3] font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                  {allReasons.length} logs
+                </span>
+              </div>
+              {allReasons.length === 0 ? (
+                <p className="text-xs text-[#4F493C]">No point credits or deductions recorded yet in this period.</p>
+              ) : (
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-0.5">
+                  {allReasons.slice(0, 30).map((item, idx) => (
+                    <div key={item.rawType || idx} className="flex items-start gap-2.5 rounded-xl bg-[#EAE0C8] px-3 py-2.5">
+                      <span className={`px-2 py-0.5 rounded-md font-mono text-xs font-bold shrink-0 ${item.delta > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                        {item.delta > 0 ? '+1' : '-1'}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-[#1D1D1F]">
+                          {item.staffName}: {item.reason}
+                        </div>
+                        <div className="text-[11px] text-[#4F493C] mt-0.5">By {item.leaderName} • {item.dateKey}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Non-Leader View: Your Points & Feedback */}
         {!isLeaderUnlocked && (

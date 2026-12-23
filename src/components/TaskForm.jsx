@@ -953,16 +953,22 @@ export default function TaskForm({ taskType, staffName, onBack }) {
       if (batterySwapsToInsert.length > 0) sheetWrites.push(saveToSheet({ batterySwaps: batterySwapsToInsert }, SHEETS_MAINTENANCE_URL));
       if (batteryTestsToInsert.length > 0) sheetWrites.push(saveToSheet({ batteryTests: batteryTestsToInsert }, SHEETS_BATTERY_TEST_URL));
       if (taskType === 'deep_cleaning') {
+        const nowObj = new Date();
+        const dateStr = nowObj.toISOString().split('T')[0];
+        const timeStr = nowObj.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
         const dcSheetRows = processedCycles
           .filter(c => c.cycleId && c.cycleId.trim())
           .map(c => ({
             timestamp,
+            date: dateStr,
+            time: timeStr,
             staffName,
             cycleId: c.cycleId.trim(),
             gpsStatus: c.gpsStatus || 'Working',
             iotStatus: c.iotStatus || 'Online',
             scratchStatus: c.scratchStatus || 'No Scratch',
             scratchNotes: (c.scratchNotes || '').trim(),
+            partsList: c.partsChecked || [],
             partsChecked: (c.partsChecked || []).join(', '),
             partsCount: (c.partsChecked || []).length,
             odometer: (c.odometer || '').trim(),

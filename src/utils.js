@@ -469,7 +469,7 @@ export function computeRichLeaderboard({
     return todayKey;
   };
 
-  // Map (dateKey::cycleId) -> { hasGood, hasIssue } for Overall Checkup
+  // Map (dateKey::cycleId) -> { hasGood, hasIssue, issues: [] } for Overall Checkup
   const overallStatusMap = new Map();
   taskRows.forEach((row) => {
     if (row.task_type !== 'Overall Checkup') return;
@@ -479,9 +479,17 @@ export function computeRichLeaderboard({
     const cid = normCycle(row.cycle_id);
     if (!cid) return;
     const key = `${dk}::${cid}`;
-    const cur = overallStatusMap.get(key) || { hasGood: false, hasIssue: false };
-    if (row.condition === 'issue') cur.hasIssue = true;
-    else cur.hasGood = true;
+    const cur = overallStatusMap.get(key) || { hasGood: false, hasIssue: false, issues: [] };
+    if (row.condition === 'issue') {
+      cur.hasIssue = true;
+      cur.issues.push({
+        issue: String(row.issue || '').trim() || 'Issue found in Overall Checkup',
+        checker: String(row.staff_name || '').trim() || 'Overall Check',
+        timestamp: row.created_at ? new Date(row.created_at).getTime() : 0,
+      });
+    } else {
+      cur.hasGood = true;
+    }
     overallStatusMap.set(key, cur);
   });
 
@@ -496,6 +504,7 @@ export function computeRichLeaderboard({
         totalPoints: 0,
         routinePoints: 0,
         routineUnverified: 0,
+        overallIssueDeductions: 0,
         journalPoints: 0,
         leaderPositive: 0,
         leaderDeductions: 0,
@@ -508,7 +517,7 @@ export function computeRichLeaderboard({
     return map.get(key);
   };
 
-  // 1. Routine Checkup: +1 ONLY if Overall Checkup for that cycle on that date is GOOD (and no issue)
+  // 1. Routine Checkup: +1 if Overall Checkup is GOOD; -1 if Overall Checkup found an ISSUE on that cycle
   const seenRoutine = new Set();
   taskRows.forEach((row) => {
     if (row.task_type !== 'Routine Checkup') return;
@@ -527,10 +536,37 @@ export function computeRichLeaderboard({
     item.shiftDates.add(dk);
 
     const ov = overallStatusMap.get(`${dk}::${cid}`);
+    const rowTs = row.created_at ? new Date(row.created_at).getTime() : 0;
     const isGoodVerified = Boolean(ov && ov.hasGood && !ov.hasIssue && row.condition !== 'issue');
     if (isGoodVerified) {
       item.routinePoints += 1;
       item.totalPoints += 1;
+      item.feedback.push({
+        staffName: item.staff,
+        delta: 1,
+        reason: `Cycle #${row.cycle_id} — Routine verified Good in Overall`,
+        leaderName: 'Auto (Overall Good)',
+        dateKey: dk,
+        timestamp: rowTs,
+        source: 'routine_good',
+        rawType: `auto_good:${dk}:${cid}:${staff}`,
+      });
+    } else if (ov && ov.hasIssue) {
+      item.overallIssueDeductions += 1;
+      item.totalPoints -= 1;
+      item.deductionDates.add(dk);
+      const firstIss = ov.issues[0] || {};
+      const detail = firstIss.issue || 'Issue found in Overall Checkup';
+      item.feedback.push({
+        staffName: item.staff,
+        delta: -1,
+        reason: `Cycle #${row.cycle_id} — Overall issue: ${detail}`,
+        leaderName: firstIss.checker ? `Overall (${firstIss.checker})` : 'Auto (Overall Issue)',
+        dateKey: dk,
+        timestamp: firstIss.timestamp || rowTs,
+        source: 'overall_issue',
+        rawType: `auto_issue:${dk}:${cid}:${staff}`,
+      });
     } else {
       item.routineUnverified += 1;
     }
@@ -554,6 +590,16 @@ export function computeRichLeaderboard({
     seenJournal.add(uniq);
     item.journalPoints += 1;
     item.totalPoints += 1;
+    item.feedback.push({
+      staffName: item.staff,
+      delta: 1,
+      reason: `Daily Journal completed${row.shift ? ` (${row.shift})` : ''}`,
+      leaderName: 'Auto (Journal)',
+      dateKey: dk,
+      timestamp: row.timestamp || 0,
+      source: 'journal',
+      rawType: `auto_journal:${dk}:${staff}`,
+    });
   });
 
   // 3. Leader Scores (+1 Perfect / -1 Deduct)
@@ -572,11 +618,13 @@ export function computeRichLeaderboard({
     }
     item.totalPoints += row.delta;
     item.feedback.push({
+      staffName: item.staff,
       delta: row.delta,
       reason: row.note || row.reason || '—',
       leaderName: row.leaderName || 'Team Leader',
       dateKey: dk,
       timestamp: row.timestamp || 0,
+      source: 'leader',
       rawType: row.rawType,
     });
   });
@@ -584,7 +632,7 @@ export function computeRichLeaderboard({
   return Array.from(map.values())
     .map((item) => {
       const positive = item.routinePoints + item.leaderPositive;
-      const evaluated = item.routinePoints + item.routineUnverified + item.leaderPositive + item.leaderDeductions;
+      const evaluated = item.routinePoints + item.routineUnverified + item.overallIssueDeductions + item.leaderPositive + item.leaderDeductions;
       const accuracy = evaluated > 0 ? Math.round((positive / evaluated) * 100) : null;
       const shiftCount = Math.max(1, item.shiftDates.size);
       const ptsPerShift = Number((item.totalPoints / shiftCount).toFixed(1));
@@ -599,6 +647,7 @@ export function computeRichLeaderboard({
         totalPoints: item.totalPoints,
         routinePoints: item.routinePoints,
         routineUnverified: item.routineUnverified,
+        overallIssueDeductions: item.overallIssueDeductions,
         journalPoints: item.journalPoints,
         leaderPositive: item.leaderPositive,
         leaderDeductions: item.leaderDeductions,
