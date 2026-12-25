@@ -10,9 +10,23 @@ const DAMAGED_PARTS_OPTIONS = [
   'GPS / IoT', 'Mudguard', 'Kickstand', 'Other'
 ];
 
-const SEVERITIES = ['Minor', 'Moderate', 'Severe'];
-const CYCLE_STATUSES = ['Rideable', 'Needs Workshop', 'Out of Service'];
-const CAUSES = ['Accident', 'User Misuse', 'Wear & Tear', 'Vandalism', 'Unknown'];
+const SEVERITIES = [
+  { value: 'Minor', label: 'Small' },
+  { value: 'Moderate', label: 'Medium' },
+  { value: 'Severe', label: 'Big / Broken' },
+];
+const CYCLE_STATUSES = [
+  { value: 'Rideable', label: 'Can Ride' },
+  { value: 'Needs Workshop', label: 'Need Repair' },
+  { value: 'Out of Service', label: 'Cannot Ride' },
+];
+const CAUSES = [
+  { value: 'Accident', label: 'Accident' },
+  { value: 'User Misuse', label: 'Rider Fault' },
+  { value: 'Wear & Tear', label: 'Old / Normal' },
+  { value: 'Vandalism', label: 'Broken by Someone' },
+  { value: 'Unknown', label: "Don't Know" },
+];
 
 export default function CycleDamagedForm({ staffName, onBack }) {
   const [reporterName, setReporterName] = useState(staffName || '');
@@ -121,22 +135,22 @@ export default function CycleDamagedForm({ staffName, onBack }) {
 
       <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F]">
-          <AlertTriangle size={16} className="text-[#B91C1C]" /> Cycle Details
+          <AlertTriangle size={16} className="text-[#B91C1C]" /> Cycle Info
         </div>
 
         <div className="grid grid-cols-2 gap-2.5">
           <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Staff Name</label>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Your Name</label>
             <input
               type="text"
               value={reporterName}
               onChange={e => setReporterName(e.target.value)}
-              placeholder="Staff name"
+              placeholder="Your name"
               className="w-full rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] px-3 py-2.5 text-sm font-semibold text-[#1D1D1F] outline-none focus:border-[#1D1D1F]"
             />
           </div>
           <div>
-            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Cycle ID</label>
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Cycle Number</label>
             <input
               type="text"
               value={cycleId}
@@ -148,26 +162,26 @@ export default function CycleDamagedForm({ staffName, onBack }) {
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">Severity</label>
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">How Bad Is It?</label>
           <div className="grid grid-cols-3 gap-2">
             {SEVERITIES.map(opt => {
-              const active = severity === opt;
+              const active = severity === opt.value;
               return (
                 <button
-                  key={opt}
+                  key={opt.value}
                   type="button"
-                  onClick={() => setSeverity(opt)}
+                  onClick={() => setSeverity(opt.value)}
                   className={`py-2 rounded-xl text-xs font-bold border transition ${
                     active
-                      ? opt === 'Severe'
+                      ? opt.value === 'Severe'
                         ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                        : opt === 'Moderate'
+                        : opt.value === 'Moderate'
                         ? 'bg-amber-600 text-white border-amber-600'
                         : 'bg-[#1D1D1F] text-[#F6F1E4] border-[#1D1D1F]'
                       : 'bg-[#EAE0C8] text-[#1D1D1F] border-[#CFC2A3]'
                   }`}
                 >
-                  {opt}
+                  {opt.label}
                 </button>
               );
             })}
@@ -175,22 +189,22 @@ export default function CycleDamagedForm({ staffName, onBack }) {
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">Cycle Status</label>
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">Can It Ride?</label>
           <div className="grid grid-cols-3 gap-2">
             {CYCLE_STATUSES.map(opt => {
-              const active = cycleStatus === opt;
+              const active = cycleStatus === opt.value;
               return (
                 <button
-                  key={opt}
+                  key={opt.value}
                   type="button"
-                  onClick={() => setCycleStatus(opt)}
+                  onClick={() => setCycleStatus(opt.value)}
                   className={`py-2 px-1 rounded-xl text-[11px] font-bold border transition ${
                     active
                       ? 'bg-[#1D1D1F] text-[#F6F1E4] border-[#1D1D1F]'
                       : 'bg-[#EAE0C8] text-[#1D1D1F] border-[#CFC2A3]'
                   }`}
                 >
-                  {opt}
+                  {opt.label}
                 </button>
               );
             })}
@@ -198,22 +212,22 @@ export default function CycleDamagedForm({ staffName, onBack }) {
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">Cause</label>
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1.5">How It Happened?</label>
           <div className="flex flex-wrap gap-1.5">
             {CAUSES.map(opt => {
-              const active = cause === opt;
+              const active = cause === opt.value;
               return (
                 <button
-                  key={opt}
+                  key={opt.value}
                   type="button"
-                  onClick={() => setCause(opt)}
+                  onClick={() => setCause(opt.value)}
                   className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition ${
                     active
                       ? 'bg-[#1D1D1F] text-[#F6F1E4] border-[#1D1D1F]'
                       : 'bg-[#EAE0C8] text-[#1D1D1F] border-[#CFC2A3]'
                   }`}
                 >
-                  {opt}
+                  {opt.label}
                 </button>
               );
             })}
@@ -221,7 +235,7 @@ export default function CycleDamagedForm({ staffName, onBack }) {
         </div>
 
         <div>
-          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Location / Station (Optional)</label>
+          <label className="block text-[10px] font-bold uppercase tracking-wider text-[#4F493C] mb-1">Where Is The Cycle? (Optional)</label>
           <input
             type="text"
             value={location}
@@ -234,7 +248,7 @@ export default function CycleDamagedForm({ staffName, onBack }) {
 
       <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-2.5">
         <div className="flex items-center justify-between">
-          <span className="text-sm font-bold text-[#1D1D1F]">Damaged Parts ({damagedParts.length})</span>
+          <span className="text-sm font-bold text-[#1D1D1F]">Which Part is Damaged? ({damagedParts.length})</span>
           {damagedParts.length > 0 && (
             <button type="button" onClick={() => setDamagedParts([])} className="text-xs font-bold text-[#B91C1C]">
               Clear
@@ -263,12 +277,12 @@ export default function CycleDamagedForm({ staffName, onBack }) {
       </div>
 
       <div className="rounded-2xl bg-[#F6F1E4] border border-[#CFC2A3] p-4 space-y-2">
-        <label className="block text-sm font-bold text-[#1D1D1F]">Damage Description</label>
+        <label className="block text-sm font-bold text-[#1D1D1F]">What Happened?</label>
         <textarea
           rows={3}
           value={description}
           onChange={e => setDescription(e.target.value)}
-          placeholder="Describe what is broken, missing, or how it got damaged..."
+          placeholder="Write what is broken or how it happened..."
           className="w-full rounded-xl bg-[#EAE0C8] border border-[#CFC2A3] px-3 py-2.5 text-sm text-[#1D1D1F] outline-none focus:border-[#1D1D1F]"
         />
       </div>
@@ -289,7 +303,7 @@ export default function CycleDamagedForm({ staffName, onBack }) {
         disabled={submitting}
         className="w-full py-3.5 rounded-2xl bg-[#1D1D1F] text-[#F6F1E4] text-sm font-bold hover:bg-black disabled:opacity-60 transition"
       >
-        {submitting ? 'Submitting...' : 'Submit Damage Report'}
+        {submitting ? 'Saving...' : 'Save Damaged Cycle'}
       </button>
     </form>
   );
