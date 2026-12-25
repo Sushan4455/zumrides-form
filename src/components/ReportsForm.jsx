@@ -41,6 +41,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const [routineRows, setRoutineRows] = useState([]);
   const [overallRows, setOverallRows] = useState([]);
   const [deepCleaningRows, setDeepCleaningRows] = useState([]);
+  const [damagedRows, setDamagedRows] = useState([]);
   const [homeCycleRows, setHomeCycleRows] = useState([]);
   const [maintRows, setMaintRows] = useState([]);
   const [resolvedIds, setResolvedIds] = useState(() => new Set());
@@ -108,6 +109,7 @@ export default function ReportsForm({ staffName, onBack }) {
       setRoutineRows(dayTasks.filter(r => r.task_type === 'Routine Checkup'));
       setOverallRows(dayTasks.filter(r => r.task_type === 'Overall Checkup'));
       setDeepCleaningRows(dayTasks.filter(r => r.task_type === 'Deep Cleaning'));
+      setDamagedRows(dayTasks.filter(r => r.task_type === 'Cycle Damaged'));
       setHomeCycleRows(dayHomeRes.data || []);
       setMaintRows(dayMaintRes.data || []);
 
@@ -249,6 +251,7 @@ export default function ReportsForm({ staffName, onBack }) {
       if (error) throw error;
       if (listType === 'routine') setRoutineRows(prev => prev.filter(r => r.id !== row.id));
       else if (listType === 'deep_cleaning') setDeepCleaningRows(prev => prev.filter(r => r.id !== row.id));
+      else if (listType === 'cycle_damaged') setDamagedRows(prev => prev.filter(r => r.id !== row.id));
       else setOverallRows(prev => prev.filter(r => r.id !== row.id));
     } catch (err) {
       setStatusMsg(err?.message || 'Failed to delete record.');
@@ -467,6 +470,14 @@ export default function ReportsForm({ staffName, onBack }) {
                   (idx) => handleDeleteTaskRow(deepCleaningRows[idx], 'deep_cleaning'),
                   null,
                   (idx) => isIssueUnresolved(deepCleaningRows[idx]) ? () => handleMarkSolved(deepCleaningRows[idx]) : null
+                )}
+                {renderTableCard(
+                  'Cycle Damaged',
+                  ['Staff', 'Cycle', 'Status', 'Damaged Parts / Details'],
+                  damagedRows.map(r => [r.staff_name, `#${r.cycle_id}`, isIssueUnresolved(r) ? 'Damaged' : 'Solved', [r.parts_checked, r.issue].filter(Boolean).join(' — ') || '—']),
+                  (idx) => handleDeleteTaskRow(damagedRows[idx], 'cycle_damaged'),
+                  null,
+                  (idx) => isIssueUnresolved(damagedRows[idx]) ? () => handleMarkSolved(damagedRows[idx]) : null
                 )}
                 {renderTableCard(
                   'Home Cycle',

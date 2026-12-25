@@ -16,8 +16,15 @@ export const SHEETS_DEEP_CLEANING_URL = import.meta.env.VITE_SHEETS_DEEP_CLEANIN
 export const SHEETS_BATTERY_RANGE_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY_RANGE_TEST_URL ||
   'https://script.google.com/macros/s/AKfycbwDf89NgT8MXYytvKZj747jgXQ8Jz__minfVaXeVsr6ZS52sGLiRlNiHorEBiftWtUxFw/exec';
 
+export const SHEETS_CYCLE_DAMAGED_URL = import.meta.env.VITE_SHEETS_CYCLE_DAMAGED_URL ||
+  SHEETS_FORM_URL;
+
 export async function saveToSheet(payload, url = SHEETS_FORM_URL) {
-  if (url === SHEETS_DEEP_CLEANING_URL || url === SHEETS_BATTERY_RANGE_TEST_URL) {
+  if (
+    url === SHEETS_DEEP_CLEANING_URL ||
+    url === SHEETS_BATTERY_RANGE_TEST_URL ||
+    url === SHEETS_CYCLE_DAMAGED_URL
+  ) {
     await fetch(url, {
       method: 'POST',
       mode: 'no-cors',

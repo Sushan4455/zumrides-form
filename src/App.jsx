@@ -7,6 +7,7 @@ import JournalForm from "./components/JournalForm";
 import LeaderboardForm from "./components/LeaderboardForm";
 import ReportsForm from "./components/ReportsForm";
 import BatteryRangeTestForm from "./components/BatteryRangeTestForm";
+import CycleDamagedForm from "./components/CycleDamagedForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -377,6 +378,8 @@ function App() {
             <OfflineCyclesForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : selectedTask === 'battery_range_test' ? (
             <BatteryRangeTestForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'cycle_damaged' ? (
+            <CycleDamagedForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : (
             <TaskForm taskType={selectedTask} staffName={staffName} onBack={() => setSelectedTask(null)} />
           )}
@@ -390,6 +393,7 @@ function App() {
     { key: 'pretask', label: 'Check List', icon: ClipboardList, task: 'pretask' },
     { key: 'overall', label: 'Overall', icon: ClipboardList, task: 'overall' },
     { key: 'deep_cleaning', label: 'Deep Cleaning', icon: ClipboardList, task: 'deep_cleaning' },
+    { key: 'cycle_damaged', label: 'Cycle Damaged', icon: ClipboardList, task: 'cycle_damaged' },
     { key: 'maintenance', label: 'Maintenance', icon: ClipboardList, task: 'maintenance' },
     { key: 'battery_swap', label: 'Standard Battery Swap', icon: ClipboardList, task: 'battery_swap' },
     { key: 'home_battery_swap', label: 'Battery Swap', icon: ClipboardList, task: 'home_battery_swap' },
