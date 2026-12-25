@@ -17,7 +17,7 @@ export const SHEETS_BATTERY_RANGE_TEST_URL = import.meta.env.VITE_SHEETS_BATTERY
   'https://script.google.com/macros/s/AKfycbwDf89NgT8MXYytvKZj747jgXQ8Jz__minfVaXeVsr6ZS52sGLiRlNiHorEBiftWtUxFw/exec';
 
 export const SHEETS_CYCLE_DAMAGED_URL = import.meta.env.VITE_SHEETS_CYCLE_DAMAGED_URL ||
-  SHEETS_FORM_URL;
+  'https://script.google.com/macros/s/AKfycbwjl6wI8gS5mXSmOSOmSIH0eHac9kYrk7ZS26S1RwesVFaHL3KHdLdhu40HjGR5UFr6OA/exec';
 
 export async function saveToSheet(payload, url = SHEETS_FORM_URL) {
   if (
