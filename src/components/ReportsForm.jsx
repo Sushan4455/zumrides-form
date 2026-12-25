@@ -7,6 +7,7 @@ import {
   LEADER_SCORE_PREFIX,
   LEADERBOARD_RESET_PREFIX,
   RESOLVED_ISSUE_PREFIX,
+  EXCUSED_DEDUCTION_PREFIX,
   JOURNAL_PREFIX,
   buildLeaderScoreType,
   buildLeaderboardResetType,
@@ -14,6 +15,7 @@ import {
   parseLeaderScoreRow,
   parseLeaderboardResetRow,
   parseResolvedIssueRow,
+  parseExcusedDeductionRow,
   parseJournalRow,
   computeRichLeaderboard,
   getCurrentShiftWindow,
@@ -51,6 +53,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const [scoreRows, setScoreRows] = useState([]);
   const [allTaskRows, setAllTaskRows] = useState([]);
   const [journalRows, setJournalRows] = useState([]);
+  const [excusedKeys, setExcusedKeys] = useState(() => new Set());
   const [resetAt, setResetAt] = useState(0);
 
   const [evalStaff, setEvalStaff] = useState('');
@@ -71,7 +74,7 @@ export default function ReportsForm({ staffName, onBack }) {
   const loadData = async () => {
     try {
       const { start, end } = getCurrentShiftWindow(selectedDateObj);
-      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, resetRes, resolvedRes, journalRes, allTasksRes] = await Promise.all([
+      const [dayAssignRes, dayTasksRes, dayHomeRes, dayMaintRes, scoresRes, resetRes, resolvedRes, excusedRes, journalRes, allTasksRes] = await Promise.all([
         supabase.from('assignments').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('tasks').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
         supabase.from('home_cycles').select('*').gte('created_at', start).lt('created_at', end).order('created_at', { ascending: false }),
@@ -79,9 +82,11 @@ export default function ReportsForm({ staffName, onBack }) {
         supabase.from('schedule_overrides').select('*').like('type', `${LEADER_SCORE_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
         supabase.from('schedule_overrides').select('*').eq('date_key', 'GLOBAL').like('type', `${LEADERBOARD_RESET_PREFIX}%`),
         supabase.from('schedule_overrides').select('*').eq('date_key', selectedDateKey).like('type', `${RESOLVED_ISSUE_PREFIX}%`),
+        supabase.from('schedule_overrides').select('*').like('type', `${EXCUSED_DEDUCTION_PREFIX}%`).limit(500),
         supabase.from('schedule_overrides').select('*').like('type', `${JOURNAL_PREFIX}%`).order('date_key', { ascending: false }).limit(500),
-        supabase.from('tasks').select('id, task_type, cycle_id, condition, issue, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup']).order('created_at', { ascending: false }).limit(1000),
+        supabase.from('tasks').select('id, task_type, cycle_id, condition, issue, staff_name, created_at').in('task_type', ['Routine Checkup', 'Overall Checkup', 'Cycle Damaged']).order('created_at', { ascending: false }).limit(1000),
       ]);
+      setExcusedKeys(new Set((excusedRes?.data || []).map(parseExcusedDeductionRow).filter(Boolean)));
 
       const rIds = new Set();
       const rCyc = new Set();
@@ -140,8 +145,8 @@ export default function ReportsForm({ staffName, onBack }) {
   }, [selectedDateKey]);
 
   const rankings = useMemo(
-    () => computeRichLeaderboard({ scoreRows, taskRows: allTaskRows, journalRows, timeframe, todayKey, resetAt }),
-    [scoreRows, allTaskRows, journalRows, timeframe, todayKey, resetAt]
+    () => computeRichLeaderboard({ scoreRows, taskRows: allTaskRows, journalRows, excusedKeys, timeframe, todayKey, resetAt }),
+    [scoreRows, allTaskRows, journalRows, excusedKeys, timeframe, todayKey, resetAt]
   );
 
   const handleResetLeaderboard = async () => {

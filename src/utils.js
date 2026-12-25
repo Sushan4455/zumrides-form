@@ -331,6 +331,7 @@ export const LEADER_SCORE_PREFIX = 'leader_score:';
 export const TEAM_LEADER_SETTING_PREFIX = 'setting:team_leader:';
 export const LEADERBOARD_RESET_PREFIX = 'setting:leaderboard_reset:';
 export const RESOLVED_ISSUE_PREFIX = 'resolved_issue:';
+export const EXCUSED_DEDUCTION_PREFIX = 'excused_deduction:';
 
 export function buildResolvedIssueType(taskId, cycleId = '') {
   return `${RESOLVED_ISSUE_PREFIX}${encodeURIComponent(String(taskId || ''))}:${encodeURIComponent(String(cycleId || '').trim())}`;
@@ -357,6 +358,26 @@ export function parseLeaderboardResetRow(row) {
   }
   const n = Number(row.type.slice(LEADERBOARD_RESET_PREFIX.length));
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function buildExcusedDeductionType(dateKey = getLocalDateKey(), cycleId = '', staffName = '') {
+  const cleanCycle = encodeURIComponent(String(cycleId || '').trim().replace(/^#/, '').toLowerCase());
+  const cleanStaff = encodeURIComponent(String(staffName || '').trim().toLowerCase());
+  return `${EXCUSED_DEDUCTION_PREFIX}${dateKey}:${cleanCycle}:${cleanStaff}`;
+}
+
+export function parseExcusedDeductionRow(row) {
+  if (!row || typeof row.type !== 'string' || !row.type.startsWith(EXCUSED_DEDUCTION_PREFIX)) {
+    return null;
+  }
+  const parts = row.type.slice(EXCUSED_DEDUCTION_PREFIX.length).split(':');
+  if (parts.length < 3) return null;
+  let cid = parts[1];
+  let staff = parts.slice(2).join(':');
+  try { cid = decodeURIComponent(cid); } catch {}
+  try { staff = decodeURIComponent(staff); } catch {}
+  if (!parts[0] || !cid || !staff) return null;
+  return `${parts[0]}::${cid.trim().replace(/^#/, '').toLowerCase()}::${staff.trim().toLowerCase()}`;
 }
 
 export function buildTeamLeaderType(leaderName = '') {
@@ -435,6 +456,7 @@ export function computeRichLeaderboard({
   scoreRows = [],
   taskRows = [],
   journalRows = [],
+  excusedKeys = new Set(),
   timeframe = 'daily',
   todayKey = getLocalDateKey(),
   resetAt = 0,
@@ -470,15 +492,21 @@ export function computeRichLeaderboard({
   };
 
   // Map (dateKey::cycleId) -> { hasGood, hasIssue, issues: [] } for Overall Checkup
+  // Also track cycles logged as 'Cycle Damaged' so staff aren't auto-penalized for damaged cycles
   const overallStatusMap = new Map();
+  const damagedCycleSet = new Set();
   taskRows.forEach((row) => {
-    if (row.task_type !== 'Overall Checkup') return;
     if (!isAfterReset(row)) return;
     const dk = toDateKey(row);
     if (!inRange(dk)) return;
     const cid = normCycle(row.cycle_id);
     if (!cid) return;
     const key = `${dk}::${cid}`;
+    if (row.task_type === 'Cycle Damaged') {
+      damagedCycleSet.add(key);
+      return;
+    }
+    if (row.task_type !== 'Overall Checkup') return;
     const cur = overallStatusMap.get(key) || { hasGood: false, hasIssue: false, issues: [] };
     if (row.condition === 'issue') {
       cur.hasIssue = true;
@@ -537,12 +565,19 @@ export function computeRichLeaderboard({
 
     const ov = overallStatusMap.get(`${dk}::${cid}`);
     const rowTs = row.created_at ? new Date(row.created_at).getTime() : 0;
-    const isGoodVerified = Boolean(ov && ov.hasGood && !ov.hasIssue && row.condition !== 'issue');
+    // Fair Auto-Rule:
+    // 1. If staff honestly reported an issue in Routine (needs mechanic/repair) -> 0 deduction, never penalized.
+    if (row.condition === 'issue') {
+      return;
+    }
+    // 2. Routine = Good + Overall = Good -> +1 pt
+    const isGoodVerified = Boolean(ov && ov.hasGood && !ov.hasIssue);
     if (isGoodVerified) {
       item.routinePoints += 1;
       item.totalPoints += 1;
       item.feedback.push({
         staffName: item.staff,
+        cycleId: String(row.cycle_id),
         delta: 1,
         reason: `Cycle #${row.cycle_id} — Routine verified Good in Overall`,
         leaderName: 'Auto (Overall Good)',
@@ -552,6 +587,11 @@ export function computeRichLeaderboard({
         rawType: `auto_good:${dk}:${cid}:${staff}`,
       });
     } else if (ov && ov.hasIssue) {
+      // 3. Routine = Good + Overall = Issue -> -1 pt ONLY if not logged as Cycle Damaged and not excused by Leader/Superadmin
+      const excuseKey = `${dk}::${cid}::${staff.toLowerCase()}`;
+      if (damagedCycleSet.has(`${dk}::${cid}`) || (excusedKeys && excusedKeys.has(excuseKey))) {
+        return;
+      }
       item.overallIssueDeductions += 1;
       item.totalPoints -= 1;
       item.deductionDates.add(dk);
@@ -559,8 +599,10 @@ export function computeRichLeaderboard({
       const detail = firstIss.issue || 'Issue found in Overall Checkup';
       item.feedback.push({
         staffName: item.staff,
+        cycleId: String(row.cycle_id),
+        excuseKey,
         delta: -1,
-        reason: `Cycle #${row.cycle_id} — Overall issue: ${detail}`,
+        reason: `Cycle #${row.cycle_id} — Marked Good in Routine, Overall found: ${detail}`,
         leaderName: firstIss.checker ? `Overall (${firstIss.checker})` : 'Auto (Overall Issue)',
         dateKey: dk,
         timestamp: firstIss.timestamp || rowTs,

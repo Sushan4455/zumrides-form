@@ -7,11 +7,14 @@ import {
   TEAM_LEADER_SETTING_PREFIX,
   LEADER_SCORE_PREFIX,
   LEADERBOARD_RESET_PREFIX,
+  EXCUSED_DEDUCTION_PREFIX,
   JOURNAL_PREFIX,
   buildLeaderScoreType,
+  buildExcusedDeductionType,
   parseLeaderScoreRow,
   parseTeamLeaderRow,
   parseLeaderboardResetRow,
+  parseExcusedDeductionRow,
   parseJournalRow,
   computeRichLeaderboard,
   getLocalDateKey,
@@ -44,6 +47,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
   const [scoreRows, setScoreRows] = useState([]);
   const [taskRows, setTaskRows] = useState([]);
   const [journalRows, setJournalRows] = useState([]);
+  const [excusedKeys, setExcusedKeys] = useState(() => new Set());
   const [resetAt, setResetAt] = useState(0);
   const [liveTeamLeader, setLiveTeamLeader] = useState(assignedTeamLeader || '');
   const [loading, setLoading] = useState(true);
@@ -61,7 +65,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
   const loadLive = async () => {
     try {
-      const [scoresRes, leaderRes, resetRes, journalRes, tasksRes] = await Promise.all([
+      const [scoresRes, leaderRes, resetRes, excusedRes, journalRes, tasksRes] = await Promise.all([
         supabase
           .from('schedule_overrides')
           .select('*')
@@ -82,19 +86,25 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         supabase
           .from('schedule_overrides')
           .select('*')
+          .like('type', `${EXCUSED_DEDUCTION_PREFIX}%`)
+          .limit(500),
+        supabase
+          .from('schedule_overrides')
+          .select('*')
           .like('type', `${JOURNAL_PREFIX}%`)
           .order('date_key', { ascending: false })
           .limit(500),
         supabase
           .from('tasks')
           .select('id, task_type, cycle_id, condition, issue, staff_name, created_at')
-          .in('task_type', ['Routine Checkup', 'Overall Checkup'])
+          .in('task_type', ['Routine Checkup', 'Overall Checkup', 'Cycle Damaged'])
           .order('created_at', { ascending: false })
           .limit(1000),
       ]);
 
       const maxReset = (resetRes.data || []).reduce((m, r) => Math.max(m, parseLeaderboardResetRow(r)), 0);
       setResetAt(maxReset);
+      setExcusedKeys(new Set((excusedRes.data || []).map(parseExcusedDeductionRow).filter(Boolean)));
       const parsedScores = (scoresRes.data || [])
         .map(parseLeaderScoreRow)
         .filter(Boolean)
@@ -138,9 +148,20 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
   }, [isSuperAdmin, liveTeamLeader, staffName]);
 
   const rankings = useMemo(
-    () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, timeframe, todayKey, resetAt }),
-    [scoreRows, taskRows, journalRows, timeframe, todayKey, resetAt]
+    () => computeRichLeaderboard({ scoreRows, taskRows, journalRows, excusedKeys, timeframe, todayKey, resetAt }),
+    [scoreRows, taskRows, journalRows, excusedKeys, timeframe, todayKey, resetAt]
   );
+
+  const handleExcuseDeduction = async (item) => {
+    if (!item?.excuseKey) return;
+    setExcusedKeys(prev => new Set([...prev, item.excuseKey]));
+    try {
+      await supabase.from('schedule_overrides').insert([{
+        date_key: item.dateKey || todayKey,
+        type: buildExcusedDeductionType(item.dateKey || todayKey, item.cycleId, item.staffName),
+      }]);
+    } catch {}
+  };
 
   const myRank = useMemo(() => {
     const idx = (rankings || []).findIndex(r => namesMatch(r.staff, staffName));
@@ -347,6 +368,15 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                       <div className="text-xs font-semibold text-[#1D1D1F]">{f.reason}</div>
                       <div className="text-[11px] text-[#4F493C]">By {f.leaderName} • {f.dateKey}</div>
                     </div>
+                    {f.source === 'overall_issue' && (isLeaderUnlocked || isSuperAdmin) && (
+                      <button
+                        type="button"
+                        onClick={() => handleExcuseDeduction(f)}
+                        className="px-2.5 py-1 rounded-full bg-[#F6F1E4] border border-[#CFC2A3] text-[11px] font-bold text-[#1D1D1F] hover:border-[#1D1D1F] shrink-0"
+                      >
+                        Excuse
+                      </button>
+                    )}
                   </div>
                 ))
               )}
@@ -501,6 +531,15 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
                         </div>
                         <div className="text-[11px] text-[#4F493C] mt-0.5">By {item.leaderName} • {item.dateKey}</div>
                       </div>
+                      {item.source === 'overall_issue' && (isLeaderUnlocked || isSuperAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => handleExcuseDeduction(item)}
+                          className="px-2.5 py-1 rounded-full bg-[#F6F1E4] border border-[#CFC2A3] text-[11px] font-bold text-[#1D1D1F] hover:border-[#1D1D1F] shrink-0 self-center"
+                        >
+                          Excuse
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
