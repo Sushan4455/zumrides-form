@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Check, AlertCircle, KeyRound, BellRing, CheckCircle2, ScanLine } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { saveToSheet, SHEETS_BATTERY_TEST_URL, SHEETS_DEEP_CLEANING_URL, SHEETS_FORM_URL, SHEETS_MAINTENANCE_URL } from '../utils/persistence';
+import { recordRoutinePointIfEligible } from '../utils/pointsSystem';
 import QrScannerModal from './QrScannerModal';
 import {
   getCurrentShiftWindow,
@@ -655,7 +656,13 @@ export default function TaskForm({ taskType, staffName, onBack }) {
           supabase.from('tasks').insert(tasksToInsert).then(({ error }) => {
             if (error) throw error;
           }),
-          saveToSheet(sheetsRecords, SHEETS_FORM_URL)
+          saveToSheet(sheetsRecords, SHEETS_FORM_URL),
+          ...selected.map(item => recordRoutinePointIfEligible({
+            staffName,
+            cycleId: item.cycleId.trim(),
+            condition: item.condition,
+            proofText: item.condition === 'issue' ? `Issue: ${item.issue.trim()}` : 'Checklist All Good',
+          })),
         ]);
 
         const brokenCycles = sheetsRecords.filter(r => r.condition === 'issue').map(r => ({
