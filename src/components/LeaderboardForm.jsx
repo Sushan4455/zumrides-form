@@ -11,6 +11,14 @@ import {
   namesMatch,
   loadPointsSystemData,
   savePointsSettings,
+  insertLedgerEntry,
+  updateLedgerEntry,
+  insertWorkTask,
+  updateWorkTask,
+  insertDispute,
+  updateDispute,
+  updateRecheck,
+  insertAttendance,
   applyWrongAllGoodPenalty,
   getLeaderMonthlyBonusUsed,
   generateDailyRandomRechecks,
@@ -119,12 +127,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     loadAll();
     const channel = supabase
       .channel('web-points-system-live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'points_ledger' }, loadAll)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_tasks' }, loadAll)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'point_disputes' }, loadAll)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'leader_rechecks' }, loadAll)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_attendance' }, loadAll)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'points_settings' }, loadAll)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'schedule_overrides' }, loadAll)
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, []);
@@ -195,7 +198,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         claimType === 'diagnosis' ? settings.diagnosis_pts :
         settings.repair_min_pts;
 
-      const { error } = await supabase.from('points_ledger').insert([{
+      await insertLedgerEntry({
         work_date: todayKey,
         staff_name: staffName || 'Staff',
         cycle_id: claimCycleId.trim().replace(/^#/, ''),
@@ -205,8 +208,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         status: 'pending',
         reason: `${TASK_TYPE_LABELS[claimType] || claimType} — ${claimProof.trim()}`,
         actor_name: staffName || 'Staff',
-      }]);
-      if (error) throw error;
+      });
       setClaimCycleId('');
       setClaimProof('');
       flash('Submitted for Leader approval (Pending).');
@@ -222,13 +224,12 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     if (!disputeReason.trim()) { flash('Please write why you dispute this deduction.'); return; }
     setBusy(true);
     try {
-      const { error } = await supabase.from('point_disputes').insert([{
+      await insertDispute({
         ledger_entry_id: entry.id,
         staff_name: staffName || entry.staff_name,
         reason: disputeReason.trim(),
         status: 'open',
-      }]);
-      if (error) throw error;
+      });
       setDisputeEntryId(null);
       setDisputeReason('');
       flash('Dispute submitted to Leader for review.');
@@ -256,15 +257,11 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         }
         pts = custom;
       }
-      const { error } = await supabase
-        .from('points_ledger')
-        .update({
-          status: approved ? 'approved' : 'reversed',
-          points: approved ? pts : 0,
-          actor_name: staffName || liveTeamLeader || 'Leader',
-        })
-        .eq('id', entry.id);
-      if (error) throw error;
+      await updateLedgerEntry(entry, {
+        status: approved ? 'approved' : 'reversed',
+        points: approved ? pts : 0,
+        actor_name: staffName || liveTeamLeader || 'Leader',
+      });
       flash(approved ? `Approved +${pts} pts for ${entry.staff_name}.` : `Rejected claim for ${entry.staff_name}.`);
       await loadAll();
     } catch (err) {
@@ -278,20 +275,16 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     setBusy(true);
     try {
       const orig = ledger.find(r => r.id === disp.ledger_entry_id);
-      const { error } = await supabase
-        .from('point_disputes')
-        .update({
-          status: overturn ? 'overturned' : 'upheld',
-          resolved_by: staffName || 'Leader',
-          resolution_note: overturn ? 'Overturned by leader' : 'Upheld by leader',
-        })
-        .eq('id', disp.id);
-      if (error) throw error;
+      await updateDispute(disp, {
+        status: overturn ? 'overturned' : 'upheld',
+        resolved_by: staffName || 'Leader',
+        resolution_note: overturn ? 'Overturned by leader' : 'Upheld by leader',
+      });
 
       // Immutable ledger: add a compensating positive entry if overturned!
       if (overturn && orig && Number(orig.points) < 0) {
         const refund = Math.abs(Number(orig.points));
-        await supabase.from('points_ledger').insert([{
+        await insertLedgerEntry({
           work_date: todayKey,
           staff_name: orig.staff_name,
           cycle_id: orig.cycle_id || '',
@@ -302,7 +295,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           reason: `Dispute overturned (+${refund} pts restored): ${disp.reason}`,
           actor_name: staffName || 'Leader',
           ref_entry_id: orig.id,
-        }]);
+        });
       }
       flash(overturn ? 'Dispute overturned — points restored via new ledger entry.' : 'Dispute upheld.');
       await loadAll();
@@ -318,7 +311,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     if (!taskTitle.trim() || !taskStaff.trim()) { flash('Enter task title and staff name.'); return; }
     setBusy(true);
     try {
-      const { error } = await supabase.from('work_tasks').insert([{
+      await insertWorkTask({
         work_date: todayKey,
         title: taskTitle.trim(),
         description: taskDesc.trim(),
@@ -326,8 +319,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         created_by: staffName || 'Leader',
         estimated_hours: Number(taskEstHours) || 1,
         status: 'open',
-      }]);
-      if (error) throw error;
+      });
       setTaskTitle('');
       setTaskDesc('');
       setTaskEstHours('1');
@@ -346,13 +338,8 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     const pts = Number((hrs * Number(settings.other_work_pts_per_hr || 3)).toFixed(1));
     setBusy(true);
     try {
-      const { error } = await supabase
-        .from('work_tasks')
-        .update({ status: 'closed', actual_hours: hrs, points_awarded: pts })
-        .eq('id', task.id);
-      if (error) throw error;
-
-      const { error: ledErr } = await supabase.from('points_ledger').insert([{
+      await updateWorkTask(task, { status: 'closed', actual_hours: hrs, points_awarded: pts });
+      await insertLedgerEntry({
         work_date: task.work_date || todayKey,
         staff_name: task.assigned_staff,
         cycle_id: '',
@@ -362,8 +349,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         status: 'approved',
         reason: `Other Work: ${task.title} (${hrs} hrs)`,
         actor_name: staffName || 'Leader',
-      }]);
-      if (ledErr) throw ledErr;
+      });
       flash(`Closed task & awarded +${pts} pts to ${task.assigned_staff}.`);
       await loadAll();
     } catch (err) {
@@ -405,11 +391,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
           settings,
         });
       }
-      const { error } = await supabase
-        .from('leader_rechecks')
-        .update({ status: issueFound ? 'issue_found' : 'passed', checked_by: staffName || 'Leader', notes: note })
-        .eq('id', rc.id);
-      if (error) throw error;
+      await updateRecheck(rc, { status: issueFound ? 'issue_found' : 'passed', checked_by: staffName || 'Leader', notes: note });
       flash(issueFound ? `Confirmed Wrong "All Good" on #${rc.cycle_id} (-1 & -2 applied).` : `Cycle #${rc.cycle_id} passed recheck.`);
       await loadAll();
     } catch (err) {
@@ -432,7 +414,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
 
     setBusy(true);
     try {
-      const { error } = await supabase.from('points_ledger').insert([{
+      await insertLedgerEntry({
         work_date: todayKey,
         staff_name: target,
         cycle_id: '',
@@ -442,8 +424,7 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
         status: 'approved',
         reason: reasonText,
         actor_name: staffName || liveTeamLeader || 'Leader',
-      }]);
-      if (error) throw error;
+      });
       setBonusReason('');
       flash(`Awarded +${pts} bonus pts to ${target}.`);
       await loadAll();
@@ -459,14 +440,13 @@ export default function LeaderboardForm({ staffName, assignedTeamLeader = '', on
     if (!attStaff.trim()) { flash('Enter staff name.'); return; }
     setBusy(true);
     try {
-      const { error } = await supabase.from('staff_attendance').insert([{
+      await insertAttendance({
         work_date: attDate || todayKey,
         staff_name: attStaff.trim(),
         status: attStatus,
         note: attNote.trim(),
         marked_by: staffName || 'Leader',
-      }]);
-      if (error) throw error;
+      });
       setAttNote('');
       flash(`Marked ${attStaff.trim()} as ${attStatus.replace('_', ' ')} on ${attDate}.`);
       await loadAll();
