@@ -8,6 +8,7 @@ import LeaderboardForm from "./components/LeaderboardForm";
 import ReportsForm from "./components/ReportsForm";
 import BatteryRangeTestForm from "./components/BatteryRangeTestForm";
 import CycleDamagedForm from "./components/CycleDamagedForm";
+import GpsEntryForm from "./components/GpsEntryForm";
 import AdminDashboard from "./components/AdminDashboard";
 import { supabase } from "./supabaseClient";
 import {
@@ -380,6 +381,8 @@ function App() {
             <BatteryRangeTestForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : selectedTask === 'cycle_damaged' ? (
             <CycleDamagedForm staffName={staffName} onBack={() => setSelectedTask(null)} />
+          ) : selectedTask === 'gps_entry' ? (
+            <GpsEntryForm staffName={staffName} onBack={() => setSelectedTask(null)} />
           ) : (
             <TaskForm taskType={selectedTask} staffName={staffName} onBack={() => setSelectedTask(null)} />
           )}
@@ -394,6 +397,7 @@ function App() {
     { key: 'overall', label: 'Overall', icon: ClipboardList, task: 'overall' },
     { key: 'deep_cleaning', label: 'Deep Cleaning', icon: ClipboardList, task: 'deep_cleaning' },
     { key: 'cycle_damaged', label: 'Cycle Damaged', icon: ClipboardList, task: 'cycle_damaged' },
+    { key: 'gps_entry', label: 'GPS Entry', icon: ClipboardList, task: 'gps_entry' },
     { key: 'maintenance', label: 'Maintenance', icon: ClipboardList, task: 'maintenance' },
     { key: 'battery_swap', label: 'Standard Battery Swap', icon: ClipboardList, task: 'battery_swap' },
     { key: 'home_battery_swap', label: 'Battery Swap', icon: ClipboardList, task: 'home_battery_swap' },

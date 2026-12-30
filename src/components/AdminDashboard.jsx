@@ -3763,6 +3763,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                       { key: 'overall', label: 'Overall' },
                       { key: 'deep_cleaning', label: 'Deep Cleaning' },
                       { key: 'cycle_damaged', label: 'Cycle Damaged' },
+                      { key: 'gps_entry', label: 'GPS Entry' },
                       { key: 'station', label: 'Station' },
                       { key: 'maintenance', label: 'Maintenance' },
                       { key: 'battery_swap', label: 'Standard Battery Swap' },
